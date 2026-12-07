@@ -2,7 +2,7 @@
 
 The app bundles dependencies which contain the following licenses:
 
-## @enekos/osagai - 0.9.0 (MIT)
+## @enekos/osagai - 0.11.0 (MIT)
 
 MIT License
 
