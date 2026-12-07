@@ -29,7 +29,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
 regex = "1"
-sutegi = { git = "https://github.com/enekos/sutegi", tag = "v0.11.0", default-features = false, features = ["graceful"] }
+sutegi = { git = "https://github.com/enekos/sutegi", tag = "v0.17.0", default-features = false, features = ["graceful"] }
 
 [[bin]]
 name = "zaindu"

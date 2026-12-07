@@ -162,39 +162,46 @@ dependencies = [
 
 [[package]]
 name = "sutegi"
-version = "0.11.0"
-source = "git+https://github.com/enekos/sutegi?tag=v0.11.0#066a08c45fa7206f91eb10e58152ad707263457d"
+version = "0.17.0"
+source = "git+https://github.com/enekos/sutegi?tag=v0.17.0#4c6425e8b946e545d86cd7046d468e3e58936d77"
 dependencies = [
  "sutegi-crypto",
  "sutegi-http",
  "sutegi-json",
+ "sutegi-log",
  "sutegi-web",
 ]
 
 [[package]]
 name = "sutegi-crypto"
-version = "0.11.0"
-source = "git+https://github.com/enekos/sutegi?tag=v0.11.0#066a08c45fa7206f91eb10e58152ad707263457d"
+version = "0.17.0"
+source = "git+https://github.com/enekos/sutegi?tag=v0.17.0#4c6425e8b946e545d86cd7046d468e3e58936d77"
 
 [[package]]
 name = "sutegi-http"
-version = "0.11.0"
-source = "git+https://github.com/enekos/sutegi?tag=v0.11.0#066a08c45fa7206f91eb10e58152ad707263457d"
+version = "0.17.0"
+source = "git+https://github.com/enekos/sutegi?tag=v0.17.0#4c6425e8b946e545d86cd7046d468e3e58936d77"
 
 [[package]]
 name = "sutegi-json"
-version = "0.11.0"
-source = "git+https://github.com/enekos/sutegi?tag=v0.11.0#066a08c45fa7206f91eb10e58152ad707263457d"
+version = "0.17.0"
+source = "git+https://github.com/enekos/sutegi?tag=v0.17.0#4c6425e8b946e545d86cd7046d468e3e58936d77"
+
+[[package]]
+name = "sutegi-log"
+version = "0.17.0"
+source = "git+https://github.com/enekos/sutegi?tag=v0.17.0#4c6425e8b946e545d86cd7046d468e3e58936d77"
 
 [[package]]
 name = "sutegi-web"
-version = "0.11.0"
-source = "git+https://github.com/enekos/sutegi?tag=v0.11.0#066a08c45fa7206f91eb10e58152ad707263457d"
+version = "0.17.0"
+source = "git+https://github.com/enekos/sutegi?tag=v0.17.0#4c6425e8b946e545d86cd7046d468e3e58936d77"
 dependencies = [
  "libc",
  "sutegi-crypto",
  "sutegi-http",
  "sutegi-json",
+ "sutegi-log",
 ]
 
 [[package]]
