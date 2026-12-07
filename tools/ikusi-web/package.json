@@ -10,7 +10,7 @@
     "test": "playwright test"
   },
   "dependencies": {
-    "@enekos/osagai": "0.9.0",
+    "@enekos/osagai": "0.11.0",
     "@fontsource-variable/dm-sans": "5.3.0",
     "markdown-it": "^14.1.0",
     "svelte": "5.59.1"
