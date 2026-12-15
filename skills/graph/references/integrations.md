@@ -61,7 +61,7 @@ issues updated in the last 14 days. Full `sare build` includes it by default;
   completion, priority, unblocking and other people's latest comments. A missing
   issue does not imply closure. Own/bot comments do not request a reply.
 - Failed/truncated reads retain the last complete snapshot. The work view,
-  `sare today`, ikusi status board and artalde ticket links consume the result.
+  `sare today`, and the ikusi status board consume the result.
 
 Scope is issues assigned to the configured owner, across repositories. Assign
 an issue to yourself to include it. Polling does not create, close or comment

@@ -52,7 +52,7 @@ make_release() {
   if [ "$version" = 0.0.2 ]; then
     printf '%s\n' 'upstream addition' > "$bundle/template/concepts/upstream-new.md"
   fi
-  for tool in sare zaindu ikusi artalde; do
+  for tool in sare zaindu ikusi; do
     cat > "$bundle/bin/$tool" <<EOF
 #!/bin/bash
 set -euo pipefail
@@ -126,7 +126,6 @@ assert_link "$TEST_HOME/data/current"
 assert_link "$TEST_HOME/bin/sare"
 assert_link "$TEST_HOME/bin/zaindu"
 assert_link "$TEST_HOME/bin/ikusi"
-assert_link "$TEST_HOME/bin/artalde"
 assert_link "$TEST_HOME/bin/thinking-os"
 case "$(readlink "$TEST_HOME/.claude/skills/graph")" in
   */current/skills/graph) ;;
@@ -146,6 +145,13 @@ rm -f "$TEST_HOME/.claude/skills/setup"
 mkdir -p "$TEST_HOME/.claude/skills/setup"
 printf 'local skill\n' > "$TEST_HOME/.claude/skills/setup/local.txt"
 
+# Simulate a binary and skill shipped only in the previous release.
+touch "$TEST_HOME/data/current/bin/retired"
+mkdir "$TEST_HOME/data/current/skills/retired"
+ln -s "$TEST_HOME/data/current/bin/retired" "$TEST_HOME/bin/retired"
+ln -s "$TEST_HOME/data/current/skills/retired" "$TEST_HOME/.claude/skills/retired"
+ln -s "$TEST_HOME/elsewhere" "$TEST_HOME/bin/personal"
+
 make_release 0.0.2
 LATEST_VERSION=v0.0.2
 run_installed "$TEST_HOME/bin/thinking-os" update > "$TEMP_DIR/update.log" 2>&1 || {
@@ -157,17 +163,23 @@ assert_file "$TEST_HOME/wiki/concepts/upstream-new.md"
 [ "$(cat "$TEST_HOME/wiki/notes.md")" = 'personal notes' ] || fail 'update changed a personal page'
 [ "$(cat "$TEST_HOME/wiki/CLAUDE.md")" = 'personal instructions' ] || fail 'update overwrote CLAUDE.md'
 [ "$(cat "$TEST_HOME/.claude/skills/setup/local.txt")" = 'local skill' ] || fail 'update replaced a local skill'
+[ ! -L "$TEST_HOME/bin/retired" ] || fail 'obsolete binary link survived update'
+[ ! -L "$TEST_HOME/.claude/skills/retired" ] || fail 'obsolete skill link survived update'
+assert_link "$TEST_HOME/bin/personal"
 grep -q 'SAVED_TIMER=0' "$TEST_HOME/config/install.conf" || fail 'update did not preserve --no-timer'
 case "$(run_installed "$TEST_HOME/bin/thinking-os" update --check)" in
   *'up to date'*) ;;
   *) fail 'update --check did not recognize the active release' ;;
 esac
-run_installed "$TEST_HOME/bin/thinking-os" update --version 0.0.2 --no-artalde > "$TEMP_DIR/no-artalde.log" 2>&1 || {
-  cat "$TEMP_DIR/no-artalde.log" >&2
-  fail 'persisted artalde option update failed'
+
+# An older updater can pass saved opt-outs to the bundled installer.
+run_installed "$TEST_HOME/data/current/install.sh" --from-bundle --no-retired > "$TEMP_DIR/legacy.log" 2>&1 || {
+  cat "$TEMP_DIR/legacy.log" >&2
+  fail 'legacy bundle upgrade failed'
 }
-[ ! -e "$TEST_HOME/bin/artalde" ] || fail '--no-artalde did not remove the managed link'
-grep -q 'SAVED_ARTALDE=0' "$TEST_HOME/config/install.conf" || fail '--no-artalde was not saved'
+if run_installed "$ROOT/install.sh" --no-retired > "$TEMP_DIR/unknown.log" 2>&1; then
+  fail 'standalone installer accepted an unknown flag'
+fi
 
 make_release 0.0.3
 printf 'tampered\n' >> "$RELEASES/v0.0.3/thinking-os-core-0.0.3-$TARGET.tar.gz"

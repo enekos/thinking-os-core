@@ -42,7 +42,7 @@ it yourself. Anything needing `sudo` needs an explicit user request.
 ## 2. Install or choose the source-build path
 
 The default wiki is `~/thinking-os`. Ask only about choices that are not
-obvious: `--wiki DIR`, `--no-timer`, `--no-artalde`, and `--skills-dir DIR`.
+obvious: `--wiki DIR`, `--no-timer`, and `--skills-dir DIR`.
 
 For a normal first install, run:
 
@@ -64,8 +64,7 @@ The source path still creates/upgrades the wiki and links the skills.
 The installer detects the platform, downloads the complete release archive,
 verifies `SHA256SUMS`, smoke-tests the binaries, and activates the release. It
 stores the chosen options in `~/.config/thinking-os/install.conf` and installs
-`thinking-os`, `sare`, `zaindu`, `ikusi`, and optionally `artalde` in
-`~/.local/bin`.
+`thinking-os`, `sare`, `zaindu`, and `ikusi` in `~/.local/bin`.
 
 ## 3. Verify
 
@@ -87,7 +86,7 @@ git -C "$W" log --oneline -3
 Pass = the release version and target are reported, all three core binaries
 resolve, `os.yaml` names the right GitHub login, skills are linked into the
 active release, the timer has a next run when enabled, and the graph commands
-succeed. `artalde --version` should also work unless `--no-artalde` was chosen.
+succeed.
 
 Report one table: piece → ok / fixed / failed, with failing output.
 
@@ -100,9 +99,9 @@ thinking-os update
 ```
 
 `thinking-os update --check` only reports installed and latest versions. Updates
-reuse the saved wiki, skills, timer, and artalde options; there is no `git pull`
-or rebuild. A new archive is verified before the `current` symlink changes, so
-a failed download or checksum leaves the previous release active.
+reuse the saved wiki, skills directory, and timer settings. The installer verifies
+the new archive before switching the `current` symlink, so a failed download or
+checksum leaves the previous release active.
 
 Engine-managed skills and wiki scripts are refreshed. New template pages are
 added, existing personal pages are untouched, and differences in `CLAUDE.md`
@@ -148,7 +147,7 @@ the wiki unless the user explicitly asks to delete it:
 systemctl --user disable --now thinking-os-zaindu.timer          # Linux
 rm -f ~/.config/systemd/user/thinking-os-zaindu.{service,timer}
 systemctl --user daemon-reload
-rm -f ~/.local/bin/{thinking-os,sare,zaindu,ikusi,artalde}
+rm -f ~/.local/bin/{thinking-os,sare,zaindu,ikusi}
 rm -rf ~/.local/share/thinking-os-core
 ```
 

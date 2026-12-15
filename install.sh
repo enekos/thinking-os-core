@@ -27,7 +27,6 @@ RELEASE_BASE_URL="${THINKING_OS_RELEASE_BASE_URL:-https://github.com/$REPOSITORY
 SAVED_WIKI=""
 SAVED_SKILLS=""
 SAVED_TIMER=1
-SAVED_ARTALDE=1
 if [ -r "$CONFIG_FILE" ]; then
   # Written by this installer with shell-escaped values.
   . "$CONFIG_FILE"
@@ -36,7 +35,6 @@ fi
 WIKI="${THINKING_OS_ROOT:-${SAVED_WIKI:-$HOME/thinking-os}}"
 SKILLS="${SAVED_SKILLS:-$HOME/.claude/skills}"
 TIMER="$SAVED_TIMER"
-ARTALDE="$SAVED_ARTALDE"
 FROM_SOURCE=0
 FROM_BUNDLE=0
 UPDATE=0
@@ -44,7 +42,7 @@ REQUESTED_VERSION=""
 
 usage() {
   cat <<'EOF'
-usage: install.sh [--wiki DIR] [--skills-dir DIR] [--no-timer] [--no-artalde]
+usage: install.sh [--wiki DIR] [--skills-dir DIR] [--no-timer]
                   [--version X.Y.Z] [--from-source]
 
 Without --from-source, downloads a published binary release. A source checkout
@@ -58,7 +56,6 @@ while [ $# -gt 0 ]; do
     --wiki) [ $# -ge 2 ] || { usage >&2; exit 2; }; WIKI="$2"; shift 2 ;;
     --skills-dir) [ $# -ge 2 ] || { usage >&2; exit 2; }; SKILLS="$2"; shift 2 ;;
     --no-timer) TIMER=0; shift ;;
-    --no-artalde) ARTALDE=0; shift ;;
     --from-source) FROM_SOURCE=1; shift ;;
     --from-bundle) FROM_BUNDLE=1; shift ;;
     --update) UPDATE=1; shift ;;
@@ -68,7 +65,16 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     -h|--help) usage; exit 0 ;;
-    *) printf 'install.sh: unknown flag %s\n' "$1" >&2; exit 2 ;;
+    *)
+      # Older updaters forward saved opt-outs for tools no longer in the bundle.
+      if [[ "$FROM_BUNDLE" = 1 && "$1" == --no-* ]]; then
+        printf 'install.sh: ignoring obsolete bundle option %s\n' "$1" >&2
+        shift
+      else
+        printf 'install.sh: unknown flag %s\n' "$1" >&2
+        exit 2
+      fi
+      ;;
   esac
 done
 
@@ -143,7 +149,6 @@ save_config() {
     printf 'SAVED_WIKI=%q\n' "$WIKI"
     printf 'SAVED_SKILLS=%q\n' "$SKILLS"
     printf 'SAVED_TIMER=%q\n' "$TIMER"
-    printf 'SAVED_ARTALDE=%q\n' "$ARTALDE"
   } > "$temporary"
   chmod 600 "$temporary"
   mv -f "$temporary" "$CONFIG_FILE"
@@ -169,7 +174,6 @@ forward_to_bundle() {
   local bundle_root="$1"
   local arguments=(--from-bundle --wiki "$WIKI" --skills-dir "$SKILLS")
   [ "$TIMER" = 1 ] || arguments+=(--no-timer)
-  [ "$ARTALDE" = 1 ] || arguments+=(--no-artalde)
   "$bundle_root/install.sh" "${arguments[@]}"
 }
 
@@ -223,6 +227,16 @@ if [ "$FROM_SOURCE" = 0 ] && { [ "$UPDATE" = 1 ] || [ "$BUNDLE" = 0 ]; }; then
   download_release
 fi
 
+# Only remove broken links matching the installer's exact target and name.
+prune_retired_links() {
+  local link
+  for link in "$1"/*; do
+    [ -L "$link" ] && [ ! -e "$link" ] || continue
+    [ "$(readlink "$link")" = "$DATA_DIR/current/$2/${link##*/}" ] || continue
+    unlink "$link"
+  done
+}
+
 step "binaries → $BIN"
 stop_timer
 mkdir -p "$BIN"
@@ -234,17 +248,6 @@ if [ "$FROM_SOURCE" = 1 ]; then
   ln -sfn "$CORE/packaging/thinking-os.sh" "$BIN/thinking-os"
   note "sare zaindu ikusi installed from source"
   SUMMARY+=("binaries     ok   $BIN/{sare,zaindu,ikusi} (source)")
-  if [ "$ARTALDE" = 1 ]; then
-    if cargo install --quiet --path "$CORE/artalde/crates/artalde" --root "$(dirname "$BIN")" --force; then
-      note "artalde installed — wire its hook with: artalde hooks"
-      SUMMARY+=("artalde      ok   $BIN/artalde (hook: artalde hooks)")
-    else
-      note "artalde did not build — the rest of thinking-os is unaffected"
-      SUMMARY+=("artalde      !!   build failed; re-run with --no-artalde to skip")
-    fi
-  else
-    note "artalde skipped (--no-artalde)"
-  fi
 else
   [ -f "$CORE/TARGET" ] && [ "$(cat "$CORE/TARGET")" = "$TARGET" ] || die "bundle target mismatch"
   for tool in sare zaindu ikusi thinking-os; do
@@ -253,27 +256,15 @@ else
   for tool in sare zaindu ikusi; do
     "$CORE/bin/$tool" --version >/dev/null || die "$tool failed its smoke test"
   done
-  if [ "$ARTALDE" = 1 ]; then
-    [ -x "$CORE/bin/artalde" ] || die "release is missing artalde (use --no-artalde to skip it)"
-    "$CORE/bin/artalde" --version >/dev/null || die "artalde failed its smoke test"
-  fi
   mkdir -p "$DATA_DIR"
   ln -sfn "$CORE" "$DATA_DIR/current"
   for tool in sare zaindu ikusi thinking-os; do
     ln -sfn "$DATA_DIR/current/bin/$tool" "$BIN/$tool"
   done
-  if [ "$ARTALDE" = 1 ]; then
-    ln -sfn "$DATA_DIR/current/bin/artalde" "$BIN/artalde"
-  elif [ -L "$BIN/artalde" ] && [ "$(readlink "$BIN/artalde")" = "$DATA_DIR/current/bin/artalde" ]; then
-    rm -f "$BIN/artalde"
-  fi
+  prune_retired_links "$BIN" bin
+  prune_retired_links "$SKILLS" skills
   note "release v$(cat "$CORE/VERSION") activated"
   SUMMARY+=("binaries     ok   $BIN/{sare,zaindu,ikusi} (prebuilt)")
-  if [ "$ARTALDE" = 1 ]; then
-    SUMMARY+=("artalde      ok   $BIN/artalde (prebuilt)")
-  else
-    SUMMARY+=("artalde      --   skipped")
-  fi
 fi
 save_config
 
@@ -295,14 +286,7 @@ if [ -f "$WIKI/graph/ontology.yaml" ]; then
     cp "$page" "$WIKI/$relative"
     added=$((added + 1))
   done
-  for file in "$CORE"/template/artalde/{*.json,*.md} "$CORE"/template/artalde/*/*; do
-    relative="${file#"$CORE/template/"}"
-    [ -e "$WIKI/$relative" ] && continue
-    mkdir -p "$(dirname "$WIKI/$relative")"
-    cp "$file" "$WIKI/$relative"
-    added=$((added + 1))
-  done
-  [ "$added" = 0 ] || note "library: $added missing page(s) added — commit them: git -C $WIKI add concepts sources projects artalde"
+  [ "$added" = 0 ] || note "library: $added missing page(s) added — commit them: git -C $WIKI add concepts sources projects"
   for file in CLAUDE.md graph/ontology.yaml .gitignore .gitattributes; do
     if [ -f "$WIKI/$file" ] && [ -f "$CORE/template/$file" ] && ! cmp -s "$CORE/template/$file" "$WIKI/$file"; then
       note "differs from template: $file — review with: diff $CORE/template/$file $WIKI/$file"
