@@ -3,8 +3,12 @@
 Read a GitHub pull request beside a conversation or in a terminal of its own.
 The title, author, branches, labels and Markdown description flow into a
 unified diff. Click the PR number in the top bar or press `o` to open the
-current PR on GitHub in your default browser. Press `f` to see changed paths
-with per-file totals.
+current PR on GitHub in your default browser. Press `f` or click a file
+heading to see changed paths with per-file totals.
+
+Click the CI or review counts, labels, diagrams and shortcut labels to open
+their controls. Click a file, review or timeline row to open it. Click
+**Esc back** to return. The mouse wheel scrolls the active view.
 
 ## Standalone
 
@@ -27,7 +31,8 @@ a terminal pane to use keyboard and mouse controls.
 For real PRs, Begira reads
 GitHub metadata, reviews, CI and patch data independently through your
 `gh` account. Opening a PR never changes it. Begira asks for confirmation
-before sending review requests or publishing approvals, labels or description changes.
+before sending review requests, resolving or reopening threads, or publishing
+approvals, labels or description changes.
 
 | Key | Action |
 | --- | --- |
@@ -43,6 +48,7 @@ before sending review requests or publishing approvals, labels or description ch
 | `t` | Open the timeline from the PR or comments panel |
 | `a` | Approve the PR from the reader or the `c` comments panel |
 | `u` / `U` | Jump to the next or previous unresolved thread |
+| `x` | Resolve or reopen the selected inline thread |
 | `i` | Inspect CI checks on the latest commit |
 | `l` | Search repository labels and add one |
 | `e` | Edit the PR description in Neovim |
@@ -92,6 +98,7 @@ commit may be missing, so Begira shows **Different revision**.
 | `u` / `U` | Cycle through open threads, skipping replies |
 | Space | Read the full event, including who resolved a thread when available |
 | Enter | Jump to the thread in the diff, open a review, or read the event |
+| `x` | Resolve or reopen the selected comment's thread |
 | `R` | Choose a previous human reviewer on your own open, non-draft PR |
 | `r` / Esc | Refresh in place or go back |
 
@@ -112,10 +119,16 @@ Rex already has the PR open.
 
 The status bar counts unresolved **threads** once, even when they have several
 replies. Human and CodeRabbit comments appear directly below the relevant added,
-removed or unchanged line. Resolved threads stay folded until opened with `c`.
+removed or unchanged line. Click a folded thread's header or open it with `c`.
 The file picker shows the unresolved count for each file in the patch. Feedback
 on earlier revisions and lines missing from the patch is listed under **Outside
 the current diff**. Outdated feedback still counts until GitHub marks it resolved.
+
+Click **Resolve** underneath a thread, or select it with `u`, in the reviews
+list or in the timeline and press `x`. Check the file, line and replies, then
+click **y Resolve** or press `y`. Esc cancels. The same controls let you
+**Reopen** a resolved thread. Begira shows these actions when your GitHub
+account has permission. Resolving a reply resolves the entire thread.
 
 The CI indicator combines check runs and commit statuses. It shows the number
 of failures when a check fails, progress while checks run, or the number
@@ -170,7 +183,10 @@ Run `rex config check` and `rex config reload`, then use `rex do prs`
 inside Rex or choose **Pull requests and deployments** from the palette.
 
 Each pane lists your own open PRs first, followed by direct review requests
-and the rest of the team. **Latest merges** pins the three newest merges in
+and the rest of the team. Click the counts at the top to filter the list,
+a PR to read it, or the environment strip to see deployment history.
+Use **q back** to return from a PR to the board.
+**Latest merges** pins the three newest merges in
 the repository below the open list. GitHub's merge time determines their
 order, so a new comment on an older PR won't move it to the top. Press Tab
 to inspect a merge. The colored environment strip shows

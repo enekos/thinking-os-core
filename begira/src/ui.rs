@@ -1,6 +1,7 @@
 mod edit;
 mod refresh;
 use refresh::{PERIOD, PullData};
+mod resolution;
 mod status;
 mod timeline;
 use crate::github::{
@@ -15,7 +16,6 @@ use anyhow::{Context, Result};
 use ratatui::crossterm::{
     event::{
         self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
-        MouseButton, MouseEventKind,
     },
     execute,
     terminal::SetTitle,
@@ -28,6 +28,7 @@ use ratatui::{DefaultTerminal, Frame};
 
 use crate::github::{Details, Pr};
 use crate::hook::Listener;
+use crate::mouse::{Click, Targets};
 use crate::page::{BG, BLUE, Diagrams, GREEN, INK, MUTED, PANEL, Page, RED, ReviewTarget, Reviews};
 use crate::process::Request;
 use crate::rex::Inbox;
@@ -84,17 +85,20 @@ enum Overlay {
     Checks(usize),
     Timeline(Box<timeline::View>),
     Edit(Box<Edit>),
+    Resolve(Box<resolution::Resolution>),
 }
 
 impl Overlay {
     fn editing(&self) -> bool {
-        matches!(self, Self::Edit(_)) || matches!(self, Self::Timeline(v) if v.requesting())
+        matches!(self, Self::Edit(_) | Self::Resolve(_))
+            || matches!(self, Self::Timeline(v) if v.requesting())
     }
 }
 
 #[derive(Debug)]
 struct App {
     prs: Vec<Pr>,
+    from_board: bool,
     selected: usize,
     demo: bool,
     data: PullData,
@@ -111,7 +115,8 @@ struct App {
     review_focus: Option<ReviewTarget>,
     notice: Option<String>,
     browser: Option<Request>,
-    link: Rect,
+    targets: Targets,
+    last_click: Option<(u16, u16, Instant)>,
     wants_editor: bool,
     jump_to_diff: bool,
 }
@@ -126,6 +131,7 @@ impl App {
             next_refresh: Instant::now() + PERIOD,
             stale: false,
             prs,
+            from_board: false,
             selected: 0,
             demo,
             page: Page::default(),
@@ -137,7 +143,8 @@ impl App {
             review_focus: None,
             notice: None,
             browser: None,
-            link: Rect::default(),
+            targets: Targets::default(),
+            last_click: None,
             wants_editor: false,
             jump_to_diff: false,
         })
@@ -165,7 +172,7 @@ impl App {
         self.notice = None;
         self.top = 0;
         self.jump_to_diff = false;
-        self.link = Rect::default();
+        self.targets.clear();
         self.page = Page::default();
         self.diagrams = Diagrams::default();
         Ok(())
@@ -219,7 +226,7 @@ impl App {
                 }
             }
         }
-        let request_changed = self.poll_review_request();
+        let request_changed = self.poll_review_request() || self.poll_resolution();
         let data_changed = self.data.poll();
         let refreshed = self.poll_refresh(Instant::now());
         let (edit, finished) = match (
@@ -259,6 +266,7 @@ impl App {
             && area.height >= 5
         {
             let bar = Rect::new(0, area.height - 1, area.width, 1);
+            self.targets.cover(bar);
             frame.render_widget(Clear, bar);
             frame.render_widget(
                 Line::from(format!(" {}", crate::page::clean(msg)).fg(BLUE)).bg(PANEL),
@@ -269,6 +277,9 @@ impl App {
 
     fn reflow(&mut self, width: u16) {
         if self.page.width != width {
+            // A file jump should still land at the header if a resize changes
+            // how many lines the description or earlier patches occupy.
+            let file = self.page.files.iter().position(|f| f.row == self.top);
             let Some(pr) = self.prs.get(self.selected) else {
                 return;
             };
@@ -311,6 +322,8 @@ impl App {
                 .and_then(|target| self.page.review_row(target))
             {
                 self.top = row.saturating_sub(1);
+            } else if let Some(file) = file.and_then(|i| self.page.files.get(i)) {
+                self.top = file.row;
             }
             if self.jump_to_diff {
                 self.top = self.page.changes;
@@ -319,7 +332,7 @@ impl App {
     }
 
     fn draw_content(&mut self, frame: &mut Frame) {
-        self.link = Rect::default();
+        self.targets.clear();
         let area = frame.area();
         frame.render_widget(Block::default().bg(BG).fg(INK), area);
         if area.width < 16 || area.height < 5 {
@@ -332,29 +345,31 @@ impl App {
         self.reflow(width);
         let row = |y| Rect::new(margin, y, width, 1);
         frame.render_widget(&self.page.header, row(0));
-        if let Some(chip) = self.page.header.spans.first() {
-            self.link = Rect::new(
-                margin,
-                0,
-                u16::try_from(chip.width()).unwrap_or(width).min(width),
-                1,
-            );
-        }
-        if !matches!(self.overlay, Overlay::Timeline(_)) {
-            frame.render_widget(self.status(width), row(1));
-        }
-        if self.diagrams.draw(frame, width, margin) {
+        if matches!(self.overlay, Overlay::Resolve(_)) {
+            self.draw_resolution(frame, width, margin);
             return;
+        }
+        if !self.overlay.editing()
+            && let Some(chip) = self.page.header.spans.first()
+        {
+            self.targets
+                .key(row(0), 0, chip.width(), KeyCode::Char('o'));
+        }
+        if self.diagrams.draw(frame, width, margin, &mut self.targets) {
+            return;
+        }
+        if !matches!(self.overlay, Overlay::Timeline(_) | Overlay::Files(_)) {
+            self.draw_status(frame, row(1));
         }
         match &mut self.overlay {
             Overlay::Timeline(view) => {
                 view.draw(
                     frame,
-                    width,
-                    margin,
+                    row(1),
                     &self.data,
                     self.stale,
                     self.refreshing.is_some(),
+                    &mut self.targets,
                 );
                 return;
             }
@@ -370,7 +385,7 @@ impl App {
             }
             Overlay::Edit(panel) => {
                 if let Load::Ready(info) = &self.data.details {
-                    panel.draw(frame, width, margin, info, self.demo);
+                    panel.draw(frame, width, margin, info, self.demo, &mut self.targets);
                 }
                 return;
             }
@@ -386,6 +401,7 @@ impl App {
             && let Some(header) = self.page.rows.get(file.row)
         {
             frame.render_widget(header, row(y));
+            self.targets.bind(row(y), Click::Key(KeyCode::Char('f')));
             y += 1;
             self.height -= 1;
             max += 1;
@@ -398,6 +414,16 @@ impl App {
             (y..area.height - 1).zip(self.page.rows.iter().enumerate().skip(self.top))
         {
             frame.render_widget(line, row(y));
+            if let Some(action) = self.page.actions.get(&pos) {
+                let mut area = row(y);
+                if matches!(
+                    action,
+                    Click::Resolution(_) | Click::Key(KeyCode::Char('l'))
+                ) {
+                    area.width = u16::try_from(line.width()).unwrap_or(width).min(width);
+                }
+                self.targets.bind(area, *action);
+            }
             if focus == Some(pos) {
                 frame.render_widget(
                     "›".fg(crate::page::GOLD).bold(),
@@ -405,6 +431,7 @@ impl App {
                 );
             }
         }
+        let bar = row(area.height - 1);
         let mut footer = Line::default();
         if self.prs.len() > 1 {
             footer.push_span(
@@ -412,11 +439,18 @@ impl App {
                     .fg(BLUE)
                     .bold(),
             );
+            self.targets.key(bar, 0, 2, KeyCode::Left);
+            self.targets.key(bar, footer.width() - 4, 2, KeyCode::Right);
+        }
+        if self.from_board {
+            footer = self.targets.shortcuts(bar, "q back");
+            footer.push_span("  ");
         }
         let remaining = usize::from(width).saturating_sub(footer.width());
         let keys = [
             "o browser  d diff  f files  c reviews  t timeline  a approve  u next  i CI  l labels  e edit  ?  q",
-            "o browser  d diff  c reviews  t timeline  a approve  u next  i CI  l  e  ?",
+            "o browser  d diff  f files  c reviews  t timeline  a approve  u next  l  e  ?",
+            "o browser  d diff  f files  c reviews  t timeline  a approve  u next  ?",
             "o browser  d diff  c reviews  t timeline  a approve  i CI  ?",
             "o browser  c reviews  t timeline  a approve  ?",
             "o browser  c  t timeline  a approve  ?",
@@ -427,7 +461,11 @@ impl App {
         .into_iter()
         .find(|line| line.len() <= remaining)
         .unwrap_or("o  ?");
-        footer.push_span(keys.fg(MUTED));
+        let w = u16::try_from(remaining).unwrap_or_default();
+        let shortcuts = Rect::new(bar.right() - w, bar.y, w, 1);
+        footer
+            .spans
+            .extend(self.targets.shortcuts(shortcuts, keys).spans);
         if let Some(percent) = (self.top * 100).checked_div(max) {
             let pos = format!("{percent}%");
             let gap = usize::from(width).saturating_sub(footer.width() + pos.len());
@@ -442,19 +480,21 @@ impl App {
         );
         frame.render_widget(footer, row(area.height - 1));
         if matches!(self.overlay, Overlay::Help) {
+            self.targets.clear();
+            self.targets.bind(area, Click::Key(KeyCode::Esc));
             let popup = area.centered(
                 ratatui::layout::Constraint::Max(47),
-                ratatui::layout::Constraint::Max(21),
+                ratatui::layout::Constraint::Max(23),
             );
             frame.render_widget(Clear, popup);
             frame.render_widget(Paragraph::new(
-                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  t           Timeline and review requests\n  a           Approve PR (also in reviews)\n  u U         Next / previous unresolved\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
+                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  t           Timeline and review requests\n  a           Approve PR (also in reviews)\n  u U         Next / previous unresolved\n  x           Resolve / reopen thread\n  Click       Shortcuts, lists and threads\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
                 .wrap(Wrap{trim:false}).style(Style::new().fg(INK).bg(PANEL))
                 .block(Block::bordered().title(" Begira · Shortcuts ").border_style(Style::new().fg(BLUE))),popup);
         }
     }
 
-    fn draw_files(&self, frame: &mut Frame, selected: usize, width: u16, margin: u16) {
+    fn draw_files(&mut self, frame: &mut Frame, selected: usize, width: u16, margin: u16) {
         let row = |y| Rect::new(margin, y, width, 1);
         let count = self.page.files.len();
         frame.render_widget(format!("Files changed  ·  {count}").fg(BLUE).bold(), row(1));
@@ -503,11 +543,15 @@ impl App {
                 line = line.bg(PANEL).bold();
             }
             frame.render_widget(line, row(y));
+            self.targets.bind(row(y), Click::Select(i));
         }
-        frame.render_widget(
-            "↑↓ select   Enter jump   Esc back".fg(MUTED),
-            row(frame.area().height - 1),
-        );
+        let bar = row(frame.area().height - 1);
+        let hint = if width >= 32 {
+            "↑↓ select  Enter jump  Esc back"
+        } else {
+            "Esc back  Enter jump"
+        };
+        frame.render_widget(self.targets.shortcuts(bar, hint), bar);
     }
 
     fn handle(&mut self, event: Event) -> Result<bool> {
@@ -518,21 +562,66 @@ impl App {
                 }
                 k.code
             }
-            Event::Mouse(m) => match m.kind {
-                MouseEventKind::Down(MouseButton::Left)
-                    if self.link.contains((m.column, m.row).into()) =>
-                {
+            Event::Mouse(m) => {
+                let action = self.targets.hit(m);
+                if m.kind == event::MouseEventKind::Down(event::MouseButton::Left) {
+                    // A double-click can land on a newly drawn confirmation
+                    // directly underneath the shortcut that opened it.
+                    let now = Instant::now();
+                    let last = self.last_click.replace((m.column, m.row, now));
+                    if action == Some(Click::Key(KeyCode::Char('y')))
+                        && last.is_some_and(|(x, y, at)| {
+                            x.abs_diff(m.column) <= 1
+                                && y.abs_diff(m.row) <= 1
+                                && now.duration_since(at) < Duration::from_millis(500)
+                        })
+                    {
+                        return Ok(true);
+                    }
                     self.notice = None;
-                    self.open_pr();
-                    return Ok(true);
                 }
-                MouseEventKind::ScrollDown => KeyCode::Down,
-                MouseEventKind::ScrollUp => KeyCode::Up,
-                _ => return Ok(true),
-            },
+                return match action {
+                    Some(action) => self.click(action),
+                    None => Ok(true),
+                };
+            }
             _ => return Ok(true),
         };
+        self.key(key)
+    }
+
+    fn click(&mut self, click: Click) -> Result<bool> {
+        match click {
+            Click::Key(key) => return self.key(key),
+            Click::Select(i) => match &mut self.overlay {
+                Overlay::Files(cursor) | Overlay::Reviews(cursor) => {
+                    *cursor = i;
+                    return self.key(KeyCode::Enter);
+                }
+                Overlay::Checks(cursor) => *cursor = i,
+                Overlay::Timeline(_) => self.timeline_click(i),
+                Overlay::Edit(panel) => {
+                    panel.select_label(i);
+                    self.edit_key(KeyCode::Enter);
+                }
+                _ => {}
+            },
+            Click::Review(target) => self.jump_review(target),
+            Click::Resolution(i) => self.ask_resolution(Some(i)),
+            Click::Diagram(top) => {
+                self.diagrams.key(KeyCode::Char('m'), top);
+            }
+            Click::Merge(_) => {}
+        }
+        Ok(true)
+    }
+
+    fn key(&mut self, key: KeyCode) -> Result<bool> {
         self.notice = None;
+        if matches!(self.overlay, Overlay::Resolve(_)) {
+            self.resolution_key(key);
+            return Ok(true);
+        }
         if matches!(self.overlay, Overlay::Edit(_)) {
             self.edit_key(key);
             return Ok(true);
@@ -545,9 +634,23 @@ impl App {
             self.overlay = Overlay::None;
             return Ok(true);
         }
+        if key == KeyCode::Char('x')
+            && !self.overlay.editing()
+            && matches!(self.overlay, Overlay::Reviews(_) | Overlay::Timeline(_))
+        {
+            self.ask_resolution(self.selected_thread());
+            return Ok(true);
+        }
         if matches!(self.overlay, Overlay::Timeline(_)) {
             self.timeline_key(key);
             return Ok(true);
+        }
+        match (&self.overlay, key) {
+            (Overlay::Reviews(_), KeyCode::Char('i'))
+            | (Overlay::Checks(_), KeyCode::Char('c')) => {
+                self.overlay = Overlay::None;
+            }
+            _ => {}
         }
         if key == KeyCode::Char('t') && matches!(self.overlay, Overlay::None | Overlay::Reviews(_))
         {
@@ -604,6 +707,10 @@ impl App {
             return Ok(true);
         }
         if self.diagrams.key(key, self.top) {
+            return Ok(true);
+        }
+        if key == KeyCode::Char('x') {
+            self.ask_resolution(self.selected_thread());
             return Ok(true);
         }
         if key == KeyCode::Char('a') {
@@ -739,11 +846,23 @@ impl App {
                 || self.data.loading()
                 || matches!(&self.overlay, Overlay::Timeline(view) if view.sending())
                 || self.refreshing.is_some()
+                || matches!(&self.overlay, Overlay::Resolve(p) if p.request.is_some())
                 || matches!(&self.overlay,Overlay::Edit(p) if p.pending());
             if !loading && inbox.is_none() && self.demo
                 || event::poll(Duration::from_millis(if loading { 15 } else { 200 }))?
             {
-                if !self.handle(event::read()?)? {
+                let event = event::read()?;
+                if let Event::Mouse(mouse) = event
+                    && matches!(
+                        mouse.kind,
+                        event::MouseEventKind::Moved
+                            | event::MouseEventKind::Drag(_)
+                            | event::MouseEventKind::Up(_)
+                    )
+                {
+                    continue;
+                }
+                if !self.handle(event)? {
                     break;
                 }
                 dirty = true;
@@ -778,7 +897,14 @@ pub(crate) fn demo_preview(prs: Vec<Pr>) -> Result<()> {
     Ok(())
 }
 
-struct Mouse;
+pub(crate) struct Mouse;
+
+impl Mouse {
+    pub(crate) fn capture() -> Result<Self> {
+        execute!(io::stdout(), EnableMouseCapture)?;
+        Ok(Self)
+    }
+}
 impl Drop for Mouse {
     fn drop(&mut self) {
         drop(execute!(io::stdout(), DisableMouseCapture, SetTitle("")));
@@ -799,18 +925,19 @@ pub(crate) fn inspect(
     pushes: Option<&Listener>,
 ) -> Result<()> {
     let mut app = App::new(vec![pr], false)?;
+    app.from_board = true;
     app.start_at(start);
-    execute!(io::stdout(), EnableMouseCapture)?;
-    let _mouse = Mouse;
-    app.run(terminal, None, pushes)
+    // The board owns mouse capture for the entire terminal session.
+    let result = app.run(terminal, None, pushes);
+    execute!(io::stdout(), SetTitle(""))?;
+    result
 }
 
 pub(crate) fn run(prs: Vec<Pr>, inbox: Option<Inbox>, demo: bool, start: Start) -> Result<()> {
     let mut app = App::new(prs, demo)?;
     app.start_at(start);
     ratatui::run(|terminal| {
-        execute!(io::stdout(), EnableMouseCapture)?;
-        let _mouse = Mouse;
+        let _mouse = Mouse::capture()?;
         let pushes = if demo { None } else { Listener::bind().ok() };
         app.run(terminal, inbox, pushes.as_ref())
     })

@@ -27,6 +27,11 @@ impl View {
             .unwrap_or_default()
     }
 
+    pub(super) fn target(&self, data: &PullData) -> Option<ReviewTarget> {
+        let feed = Feed::new(data, false);
+        feed.entries.get(self.index(&feed))?.target()
+    }
+
     pub(super) fn requesting(&self) -> bool {
         self.request.is_some()
     }
@@ -43,6 +48,23 @@ impl App {
                 .get_or_insert_with(|| Load::start(pr.timeline()));
         }
         self.overlay = Overlay::Timeline(Box::default());
+    }
+
+    pub(super) fn timeline_click(&mut self, i: usize) {
+        let Overlay::Timeline(view) = &mut self.overlay else {
+            return;
+        };
+        if let Some(request) = &mut view.request {
+            if !request.sending() && i < request.choices.len() {
+                request.selected = i;
+            }
+            return;
+        }
+        let feed = Feed::new(&self.data, self.stale);
+        if let Some(event) = feed.entries.get(i) {
+            view.anchor = Some(event.id.to_owned());
+            self.timeline_key(KeyCode::Enter);
+        }
     }
 
     pub(super) fn timeline_key(&mut self, key: KeyCode) {

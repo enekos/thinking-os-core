@@ -2,6 +2,7 @@ mod board;
 mod github;
 mod hook;
 mod mermaid;
+mod mouse;
 mod page;
 mod process;
 mod rex;
@@ -20,7 +21,7 @@ const HELP: &str = "begira · GitHub PR reader
   begira watch      Follow Claude Code and Codex in local Rex sessions
   begira hook       Handle a PostToolUse event from Claude Code or Codex on stdin
 
-  d diff    m diagrams    f files    c reviews    t timeline    u/U unresolved    i CI
+  d diff    m diagrams    f files    c reviews    t timeline    x resolve/reopen    u/U unresolved    i CI
   a approve   o browser   l label   e edit   r refresh   [/] PRs   ? help   q quit";
 
 fn main() -> Result<()> {

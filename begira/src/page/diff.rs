@@ -41,6 +41,10 @@ impl Page {
                 let name = clean(name);
                 let row = self.rows.len();
                 self.wrap(Line::from(format!("▾ {name}")).bg(PANEL).fg(BLUE).bold());
+                for pos in row..self.rows.len() {
+                    self.actions
+                        .insert(pos, super::Click::Key(super::KeyCode::Char('f')));
+                }
                 self.files.push(super::FileChange {
                     row,
                     name,

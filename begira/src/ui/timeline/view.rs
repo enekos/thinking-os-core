@@ -3,6 +3,8 @@ use super::{
     feed::{Entry, Kind},
     request::ReviewRequest,
 };
+use crate::github::reviews::ThreadAction;
+use crate::mouse::{Click, Targets};
 use crate::page::{BLUE, GOLD, GREEN, INK, MUTED, PANEL, Page, RED, VIOLET, clean, fit};
 use ratatui::{
     Frame,
@@ -111,7 +113,11 @@ impl Entry<'_> {
 
     fn preview(&self) -> String {
         let line = self.text(true).lines().next().unwrap_or_default().trim();
-        line.replace("**", "").replace("`", "")
+        if matches!(self.kind, Kind::Commit(_)) {
+            clean(line)
+        } else {
+            crate::page::preview(line)
+        }
     }
 }
 
@@ -123,16 +129,17 @@ impl View {
     pub(in crate::ui) fn draw(
         &mut self,
         frame: &mut Frame,
-        width: u16,
-        margin: u16,
+        bar: Rect,
         data: &PullData,
         stale: bool,
         refreshing: bool,
+        targets: &mut Targets,
     ) {
+        let (width, margin) = (bar.width, bar.x);
         let area = frame.area();
         let at = |y| row(margin, y, width);
         if let Some(req) = &self.request {
-            req.draw(frame, width, margin);
+            req.draw(frame, width, margin, targets);
             return;
         }
         let feed = Feed::new(data, stale);
@@ -159,6 +166,11 @@ impl View {
             }
         }
         let pos = self.index(&feed);
+        let action = feed.entries.get(pos).and_then(|entry| match entry.kind {
+            Kind::Inline { thread, .. } => thread.action(),
+            _ => None,
+        });
+        let footer = at(area.height - 1);
         let counter = format!("  {}/{}", pos + 1, feed.entries.len());
         if !feed.entries.is_empty() && title.width() + counter.width() + 5 <= room {
             title.push_span(" ".repeat(room - title.width() - counter.width() - 5));
@@ -206,7 +218,12 @@ impl View {
             for (y, line) in (3..area.height - 1).zip(page.rows.iter().skip(*scroll)) {
                 frame.render_widget(line, at(y));
             }
-            frame.render_widget("↑↓ scroll  Esc timeline".fg(BLUE), at(area.height - 1));
+            let hint = match action {
+                Some(ThreadAction::Resolve) => "x resolve  Esc timeline  ↑↓ scroll",
+                Some(ThreadAction::Reopen) => "x reopen  Esc timeline  ↑↓ scroll",
+                None => "Esc timeline  ↑↓ scroll",
+            };
+            frame.render_widget(targets.shortcuts(footer, hint), footer);
             return;
         }
         let summary = feed.summary();
@@ -222,6 +239,7 @@ impl View {
             .step_by(2)
             .zip(feed.entries.iter().enumerate().skip(first).take(slots))
         {
+            targets.bind(at(y), Click::Select(i));
             frame.render_widget(event.header(room, pos == i), at(y));
             if y + 1 < area.height - 1 {
                 let mut preview = Line::from(vec![
@@ -231,28 +249,39 @@ impl View {
                 if i == pos {
                     preview = preview.bg(PANEL)
                 }
+                targets.bind(at(y + 1), Click::Select(i));
                 frame.render_widget(preview, at(y + 1));
             }
         }
         if feed.entries.is_empty() && feed.warning.is_none() {
             frame.render_widget("No activity yet".fg(MUTED), at(3));
         }
-        let hint = [
-            "↵ open  Space text  u/U open threads  R request review  r refresh  Esc back",
-            "↵ open  Space text  u open  R request review  Esc back",
-            "↵ open  u next  R request  Esc back",
-            "u next  R request  Esc",
-            "u  R  Esc",
-        ]
-        .into_iter()
-        .find(|h| h.width() <= room)
-        .unwrap_or("Esc");
-        frame.render_widget(hint.fg(BLUE), at(area.height - 1));
+        let hint = match action {
+            Some(ThreadAction::Resolve) if width >= 51 => {
+                "x resolve  Space text  u next  R request  Esc back"
+            }
+            Some(ThreadAction::Reopen) if width >= 51 => {
+                "x reopen  Space text  u next  R request  Esc back"
+            }
+            Some(ThreadAction::Resolve) => "x resolve  Esc  u next  R request",
+            Some(ThreadAction::Reopen) => "x reopen  Esc  u next  R request",
+            None => [
+                "↵ open  Space text  u/U open threads  R request review  r refresh  Esc back",
+                "↵ open  Space text  u open  R request review  Esc back",
+                "↵ open  u next  R request  Esc back",
+                "u next  R request  Esc",
+                "u  R  Esc",
+            ]
+            .into_iter()
+            .find(|h| h.width() <= room)
+            .unwrap_or("Esc"),
+        };
+        frame.render_widget(targets.shortcuts(footer, hint), footer);
     }
 }
 
 impl ReviewRequest {
-    fn draw(&self, frame: &mut Frame, width: u16, margin: u16) {
+    fn draw(&self, frame: &mut Frame, width: u16, margin: u16, targets: &mut Targets) {
         let area = frame.area();
         let at = |y| row(margin, y, width);
         frame.render_widget(Block::default().bg(PANEL), at(1));
@@ -287,13 +316,16 @@ impl ReviewRequest {
             if i == self.selected {
                 line = line.bg(PANEL).bold()
             }
+            if !self.sending() {
+                targets.bind(at(y), Click::Select(i));
+            }
             frame.render_widget(line, at(y));
         }
-        let hint = if self.sending() {
-            "Requesting review…"
+        let bar = at(area.height - 1);
+        if self.sending() {
+            frame.render_widget("Requesting review…".fg(BLUE), bar);
         } else {
-            "y send  Esc cancel  ↑↓ select"
-        };
-        frame.render_widget(hint.fg(BLUE), at(area.height - 1));
+            frame.render_widget(targets.shortcuts(bar, "y send  Esc cancel  ↑↓ select"), bar);
+        }
     }
 }

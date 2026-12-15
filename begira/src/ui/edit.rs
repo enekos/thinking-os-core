@@ -311,6 +311,12 @@ impl Edit {
         Ok(false)
     }
 
+    pub(super) fn select_label(&mut self, i: usize) {
+        if let Change::Label { selected, .. } = &mut self.change {
+            *selected = i;
+        }
+    }
+
     pub(super) fn draw(
         &mut self,
         frame: &mut Frame,
@@ -318,6 +324,7 @@ impl Edit {
         margin: u16,
         details: &Details,
         demo: bool,
+        targets: &mut Targets,
     ) {
         let h = frame.area().height;
         let row = |y| Rect::new(margin, y, width, 1);
@@ -379,6 +386,11 @@ impl Edit {
                                     "● ".fg(label_color(label)),
                                     clean(&label.name).fg(INK),
                                 ]);
+                                if let Ok(y) = u16::try_from(lines.len() + 2)
+                                    && y < h - 1
+                                {
+                                    targets.bind(row(y), Click::Select(i));
+                                }
                                 lines.push(if i == *selected {
                                     item.bg(PANEL).bold()
                                 } else {
@@ -387,7 +399,7 @@ impl Edit {
                             }
                         }
                     }
-                    "↑↓ pick   Tab complete   Enter select   Esc cancel"
+                    "Esc cancel  Tab complete  Enter select  ↑↓ pick"
                 }
             }
             Change::Approval {
@@ -437,7 +449,7 @@ impl Edit {
                 }
             }
             Change::Body { draft, top } => {
-                if self.diagrams.draw(frame, width, margin) {
+                if self.diagrams.draw(frame, width, margin, targets) {
                     return;
                 }
                 lines.push("Description preview".fg(BLUE).bold().into());
@@ -480,7 +492,11 @@ impl Edit {
             Progress::Failed(err) => format!("{}  · Esc cancel", clean(err)).fg(RED),
             Progress::Check(_) => "Checking for newer edits…".fg(GOLD),
             Progress::Submit(_) => "Saving on GitHub…".fg(GOLD),
-            Progress::Ready => hint.fg(MUTED),
+            Progress::Ready => {
+                let bar = row(h - 1);
+                frame.render_widget(targets.shortcuts(bar, hint), bar);
+                return;
+            }
         };
         frame.render_widget(Paragraph::new(Line::from(footer)), row(h - 1));
     }

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::github::{Pr, REPO, valid_repo};
 use crate::hook::Listener;
+use crate::mouse::{Click, Targets};
 use crate::process::Request;
 use crate::ui;
 
@@ -218,7 +219,29 @@ impl Board {
         Ok(true)
     }
 
+    fn click(&mut self, action: Click) -> Option<KeyCode> {
+        match action {
+            Click::Key(key) => Some(key),
+            Click::Select(i) => {
+                if let Some(cursor) = &mut self.history {
+                    *cursor = i;
+                    return None;
+                }
+                self.selected = i;
+                Some(KeyCode::Enter)
+            }
+            Click::Merge(i) => {
+                self.filter = Filter::Merged;
+                self.selected = i;
+                Some(KeyCode::Enter)
+            }
+            _ => None,
+        }
+    }
+
     fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
+        let _mouse = ui::Mouse::capture()?;
+        let mut targets = Targets::default();
         let listener = Listener::bind().ok();
         let mut dirty = true;
         loop {
@@ -230,7 +253,8 @@ impl Board {
             }
             dirty |= self.poll();
             if dirty {
-                terminal.draw(|frame| self.draw(frame))?;
+                targets.clear();
+                terminal.draw(|frame| self.draw(frame, &mut targets))?;
                 dirty = false;
             }
             let delay = if self.request.is_some() || self.browser.is_some() {
@@ -244,6 +268,16 @@ impl Board {
                         if k.code == KeyCode::Char('c')
                             && k.modifiers.contains(KeyModifiers::CONTROL)
                             || !self.key(k.code, terminal, listener.as_ref())?
+                        {
+                            break;
+                        }
+                    }
+                    Event::Mouse(mouse) => {
+                        let Some(action) = targets.hit(mouse) else {
+                            continue;
+                        };
+                        if let Some(key) = self.click(action)
+                            && !self.key(key, terminal, listener.as_ref())?
                         {
                             break;
                         }
