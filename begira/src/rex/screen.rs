@@ -93,8 +93,15 @@ pub(super) fn messages(vt: &str) -> Vec<(Role, String)> {
         } else if active && let Some((_, body)) = result.last_mut() {
             let item = line.trim();
             let last = body.split_whitespace().next_back().unwrap_or_default();
+            // Codex can hard-wrap before the fragment or inside its numeric ID.
+            let fragment = "#pullrequestreview-";
+            let continues_review = item.starts_with(fragment)
+                || fragment.starts_with(item)
+                || (last.contains(fragment) && item.starts_with(|c: char| c.is_ascii_digit()));
             if !last.contains("github.com/")
-                || last.contains("/pull/") && last.ends_with(|c: char| c.is_ascii_digit())
+                || last.contains("/pull/")
+                    && last.ends_with(|c: char| c.is_ascii_digit())
+                    && !continues_review
             {
                 body.push(' ');
             }

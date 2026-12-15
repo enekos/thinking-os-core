@@ -38,7 +38,7 @@ edited description requires write access and explicit confirmation.
 | `m` | Expand a Mermaid diagram in the description or draft preview |
 | `f` | Pick a file with arrows or `j` / `k`, then Enter |
 | `n` / `p` | Next or previous file |
-| `c` | List review threads, unresolved first. Press Enter to open one |
+| `c` | List PR reviews and inline threads, unresolved first. Press Enter to open one |
 | `u` / `U` | Jump to the next or previous unresolved thread |
 | `i` | Inspect CI checks on the latest commit |
 | `l` | Search repository labels and add one |
@@ -70,6 +70,12 @@ macOS and `xdg-open` on Linux. In the demo it shows the example URL locally.
 
 ## Review and CI
 
+**PR reviews** shows the text reviewers submit for the whole PR, newest first,
+between the description and the diff. Press `c` and choose a review with Enter
+to read a long comment in full. A GitHub link ending in
+`#pullrequestreview-…` opens that review directly in Begira, including when
+Rex already has the PR open.
+
 The status bar counts unresolved **threads** once, even when they have several
 replies. Human and CodeRabbit comments appear directly below the relevant added,
 removed or unchanged line. Resolved threads stay folded until opened with `c`.
@@ -86,8 +92,8 @@ with pending checks or no runs refresh CI every minute. Press `r` to reload
 everything.
 
 Begira reads up to 100 comments per thread and flags any remaining replies.
-GitHub responses are limited to 2 MiB of metadata, 8 MiB each for reviews,
-checks and patch data, and 40,000 rows before the diff is cut off. If GitHub
+GitHub responses are limited to 2 MiB of metadata, 8 MiB each for review bodies,
+threads, checks and patch data, and 40,000 rows before the diff is cut off. If GitHub
 refuses a large diff, the review threads are still available.
 
 ## Edit a PR

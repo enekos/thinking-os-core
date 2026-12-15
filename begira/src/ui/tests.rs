@@ -106,6 +106,89 @@ fn demo() -> Result<App> {
     App::new(vec![Pr::parse("acme/harbor#182")?], true)
 }
 
+fn review_body() -> Result<Load<Vec<ReviewBody>>> {
+    Ok(Load::Ready(reviews::parse_bodies(
+        r#"[{"data":{"repository":{"pullRequest":{"reviews":{
+        "totalCount":1, "nodes":[{
+            "fullDatabaseId":"6000000123", "author":{"login":"alex"},
+            "state":"COMMENTED", "submittedAt":"2026-01-01T12:00:00Z",
+            "body":"**Review summary**\n\n- first\n- second\n- third\n- fourth\n- fifth\n- sixth\n- final point"
+        }]
+    }}}}}]"#,
+    )?))
+}
+
+#[test]
+fn review_bodies_expand_without_affecting_unresolved_navigation() -> Result<()> {
+    let mut app = demo()?;
+    app.bodies = review_body()?;
+    let page = render(&mut app, 90, 60)?;
+    assert!(page.contains("2 unresolved") && page.contains("1 resolved"));
+    assert!(page.contains("1 PR review") && page.contains("Review summary"));
+    assert!(page.contains("c to open full review") && !page.contains("final point"));
+    press(&mut app, KeyCode::Char('c'))?;
+    let list = render(&mut app, 70, 13)?;
+    let (_, after_open) = list
+        .split_once("Open CodeRabbit")
+        .context("missing open thread")?;
+    let (_, after_body) = after_open
+        .split_once("PR review @alex")
+        .context("missing review")?;
+    assert!(after_body.contains("Resolved"));
+    press(&mut app, KeyCode::Down)?;
+    press(&mut app, KeyCode::Down)?;
+    press(&mut app, KeyCode::Enter)?;
+    let full = render(&mut app, 70, 18)?;
+    assert!(
+        full.contains("›╭ @alex  Commented") && full.contains("final point"),
+        "{full}"
+    );
+    press(&mut app, KeyCode::Char('u'))?;
+    assert!(render(&mut app, 60, 12)?.contains("›╭ ● Unresolved"));
+    Ok(())
+}
+
+#[test]
+fn incoming_review_link_focuses_an_existing_pull_after_reflow() -> Result<()> {
+    let mut app = demo()?;
+    render(&mut app, 64, 12)?;
+    app.receive(vec![Pr::parse(
+        "https://github.com/acme/harbor/pull/182#pullrequestreview-6000000123",
+    )?])?;
+    assert_eq!(app.prs.len(), 1);
+    app.bodies = review_body()?;
+    app.reviews = Load::Ready(vec![]);
+    for width in [65, 36] {
+        let view = render(&mut app, width, 18)?;
+        assert!(
+            view.contains("›╭ @alex") && view.contains("final point"),
+            "{view}"
+        );
+    }
+    press(&mut app, KeyCode::Char('c'))?;
+    assert!(render(&mut app, 60, 10)?.contains("› ◆ PR review @alex"));
+    press(&mut app, KeyCode::Esc)?;
+    press(&mut app, KeyCode::Char('g'))?;
+    assert!(render(&mut app, 50, 10)?.contains("@mira"));
+    Ok(())
+}
+
+#[test]
+fn either_review_source_can_fail_independently() -> Result<()> {
+    let mut app = demo()?;
+    app.bodies = Load::Error("failed".into());
+    press(&mut app, KeyCode::Char('c'))?;
+    let list = render(&mut app, 70, 12)?;
+    assert!(list.contains("PR reviews unavailable") && list.contains("Open @devon"));
+    app.bodies = review_body()?;
+    app.reviews = Load::Error("failed".into());
+    let list = render(&mut app, 70, 12)?;
+    assert!(list.contains("Inline threads unavailable") && list.contains("PR review @alex"));
+    press(&mut app, KeyCode::Enter)?;
+    assert!(render(&mut app, 70, 18)?.contains("final point"));
+    Ok(())
+}
+
 #[test]
 fn threads_anchor_to_the_correct_side_and_keep_replies() -> Result<()> {
     let mut app = demo()?;

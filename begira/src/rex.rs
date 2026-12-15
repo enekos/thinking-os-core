@@ -107,18 +107,18 @@ struct Turn {
 
 impl Turn {
     fn fresh(&mut self, text: &str, cwd: &Path, baseline: bool) -> Vec<Pr> {
-        let mut incoming = vec![];
+        let mut incoming = Vec::<Pr>::new();
         for (role, msg) in screen::messages(text) {
             for mention in mentions(&msg, || self.origin.get_or_init(|| origin(cwd)).clone()) {
                 if self.seen.len() >= 128 || incoming.len() >= 16 {
                     return incoming;
                 }
-                if self.seen.insert((role, mention.pr.clone()))
-                    && !baseline
-                    && !incoming.contains(&mention.pr)
-                    && (!mention.ambiguous || mention.pr.exists())
-                {
-                    incoming.push(mention.pr);
+                if self.seen.insert((role, mention.pr.clone())) && !baseline {
+                    if let Some(old) = incoming.iter_mut().find(|p| p.same_pull(&mention.pr)) {
+                        old.review_id = old.review_id.or(mention.pr.review_id);
+                    } else if !mention.ambiguous || mention.pr.exists() {
+                        incoming.push(mention.pr);
+                    }
                 }
             }
         }
@@ -130,7 +130,7 @@ fn display(event: &Screen, prs: &[Pr]) -> Result<()> {
     let path = socket_path(&event.block)?;
     let socket = UnixDatagram::unbound()?;
     socket.set_write_timeout(Some(Duration::from_millis(100)))?;
-    let refs = prs.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let refs = prs.iter().map(Pr::url).collect::<Vec<_>>();
     if socket.connect(&path).is_ok() {
         socket.send(refs.join("\n").as_bytes())?;
         return Ok(());
@@ -273,5 +273,33 @@ mod tests {
         for s in ["block:../../tmp", "block:1234", "", "focused"] {
             assert!(socket_path(s).is_err());
         }
+    }
+
+    #[test]
+    fn wrapped_review_links_keep_the_full_id() -> Result<()> {
+        let link = "https://github.com/acme/widget/pull/42#pullrequestreview-6000000123";
+        for split in [link.find('#').context("fragment")?, link.len() - 3] {
+            let (left, right) = link.split_at(split);
+            let msg = format!("› Read {left}\n  {right} please\n› draft");
+            let refs = Turn::default().fresh(&msg, Path::new("/"), false);
+            assert_eq!(refs.first().context("missing link")?.url(), link);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_review_link_survives_prompt_parsing_and_relay() -> Result<()> {
+        let link = "https://github.com/acme/widget/pull/42#pullrequestreview-6000000123";
+        let mut turn = Turn::default();
+        let hits = turn.fresh(
+            &format!("› Review github.com/acme/widget/pull/42\n• [PR #42]({link})\n› draft"),
+            Path::new("/"),
+            false,
+        );
+        assert_eq!(hits.len(), 1);
+        let pr = hits.first().context("missing PR")?;
+        assert_eq!(pr.url(), link);
+        assert_eq!(Pr::parse(&pr.url())?, *pr);
+        Ok(())
     }
 }

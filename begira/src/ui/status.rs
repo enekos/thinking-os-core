@@ -1,6 +1,6 @@
 use super::{App, Load, Overlay};
 use crate::github::checks::{Check, State};
-use crate::page::{BLUE, GOLD, GREEN, INK, MUTED, PANEL, RED, clean};
+use crate::page::{BLUE, GOLD, GREEN, INK, MUTED, PANEL, RED, ReviewTarget, clean};
 use ratatui::style::{Color, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::{Frame, layout::Rect};
@@ -52,10 +52,20 @@ impl App {
     pub(super) fn status(&self, width: u16) -> Line<'static> {
         let mut line = Line::default().bg(PANEL);
         let ci = ci_label(&self.checks, width);
+        let count = self.bodies.items().len();
+        let body_label = match &self.bodies {
+            Load::Loading(_) => "PR reviews …".fg(MUTED),
+            Load::Error(_) => "PR reviews unavailable".fg(RED),
+            Load::Ready(_) => match count {
+                0 => "No reviews".fg(MUTED),
+                1 => "1 PR review".fg(BLUE),
+                _ => format!("{count} PR reviews").fg(BLUE),
+            },
+        };
         let (reviews, extra) = match &self.reviews {
             Load::Loading(_) => ("Reviews …".fg(MUTED), String::new()),
             Load::Error(_) => ("Reviews unavailable".fg(RED), String::new()),
-            Load::Ready(threads) if threads.is_empty() => ("No threads".fg(MUTED), String::new()),
+            Load::Ready(threads) if threads.is_empty() => (body_label.clone(), String::new()),
             Load::Ready(threads) => {
                 let open = threads.iter().filter(|t| !t.is_resolved).count();
                 let resolved = threads.len() - open;
@@ -87,7 +97,14 @@ impl App {
         if line.width() + extra.chars().count() <= width {
             line.push_span(extra.fg(MUTED));
         }
-        let hint = "c threads   i checks";
+        if !self.reviews.items().is_empty()
+            && (count > 0 || matches!(self.bodies, Load::Error(_)))
+            && line.width() + body_label.width() + 3 <= width
+        {
+            line.push_span("   ");
+            line.push_span(body_label);
+        }
+        let hint = "c reviews   i checks";
         if line.width() + hint.len() + 2 <= width {
             line.push_span(" ".repeat(width - line.width() - hint.len()));
             line.push_span(hint.fg(MUTED));
@@ -95,38 +112,45 @@ impl App {
         line
     }
 
-    pub(super) fn thread_order(&self) -> Vec<usize> {
-        let Load::Ready(threads) = &self.reviews else {
-            return vec![];
-        };
-        let mut order = (0..threads.len()).collect::<Vec<_>>();
-        order.sort_by_key(|i| {
-            threads.get(*i).map(|t| {
+    pub(super) fn review_order(&self) -> Vec<ReviewTarget> {
+        let threads = self.reviews.items();
+        let mut order = (0..threads.len())
+            .map(ReviewTarget::Thread)
+            .chain((0..self.bodies.items().len()).map(ReviewTarget::Body))
+            .collect::<Vec<_>>();
+        order.sort_by_key(|target| match *target {
+            ReviewTarget::Body(i) => (1, false, i),
+            ReviewTarget::Thread(i) => {
+                let t = &threads[i];
                 (
-                    t.is_resolved,
+                    if t.is_resolved { 2 } else { 0 },
                     t.is_outdated,
-                    self.page.thread_rows.get(*i).copied(),
+                    self.page.review_row(*target).unwrap_or_default(),
                 )
-            })
+            }
         });
         order
     }
 
-    pub(super) fn jump_thread(&mut self, index: usize) {
-        let expand = self
-            .reviews
-            .items()
-            .get(index)
-            .filter(|t| t.is_resolved)
-            .map(|_| index);
+    pub(super) fn jump_review(&mut self, target: ReviewTarget) {
+        let expand = match target {
+            ReviewTarget::Body(_) => Some(target),
+            ReviewTarget::Thread(i) => self
+                .reviews
+                .items()
+                .get(i)
+                .filter(|t| t.is_resolved)
+                .map(|_| target),
+        };
         if self.expanded != expand {
             self.expanded = expand;
             self.page.width = 0;
         }
-        if let Some(row) = self.page.thread_rows.get(index) {
+        if let Some(row) = self.page.review_row(target) {
             self.top = row.saturating_sub(1);
         }
-        self.thread_focus = Some(index);
+        self.pending_review = None;
+        self.review_focus = Some(target);
         self.jump_to_diff = false;
         self.overlay = Overlay::None;
     }
@@ -149,19 +173,93 @@ impl App {
             rows.reverse();
         }
         let pos = self
-            .thread_focus
-            .and_then(|i| self.page.thread_rows.get(i))
-            .copied()
+            .review_focus
+            .and_then(|target| self.page.review_row(target))
             .unwrap_or(self.top);
         if let Some((i, _)) = rows
             .iter()
             .find(|(_, row)| if back { *row < pos } else { *row > pos })
             .or(rows.first())
         {
-            self.jump_thread(*i);
+            self.jump_review(ReviewTarget::Thread(*i));
         } else {
             self.overlay = Overlay::Reviews(0);
         }
+    }
+
+    fn review_lines(&self, offset: usize, slots: usize, selected: usize) -> Vec<Line<'static>> {
+        let mut lines = vec![];
+        for (n, target) in self
+            .review_order()
+            .into_iter()
+            .enumerate()
+            .skip(offset)
+            .take(slots)
+        {
+            let mut header = Line::from(if selected == n { "› " } else { "  " });
+            let preview = match target {
+                ReviewTarget::Body(i) => {
+                    let Some(review) = self.bodies.items().get(i) else {
+                        continue;
+                    };
+                    header.push_span("◆ PR review ".fg(BLUE));
+                    header.push_span(clean(&review.comment.author()).fg(BLUE).bold());
+                    header.push_span(format!("  {}", review.verdict()).fg(MUTED));
+                    review
+                        .comment
+                        .body
+                        .trim()
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                }
+                ReviewTarget::Thread(i) => {
+                    let Some(t) = self.reviews.items().get(i) else {
+                        continue;
+                    };
+                    header.push_span(if t.is_resolved {
+                        "✓ Resolved ".fg(GREEN)
+                    } else {
+                        "● Open ".fg(GOLD)
+                    });
+                    let first = t.comments.nodes.first();
+                    let name = first.map(|c| clean(&c.author())).unwrap_or_default();
+                    header.push_span(format!("{name}  ").fg(BLUE).bold());
+                    if t.is_outdated {
+                        header.push_span("Outdated  ".fg(GOLD));
+                    }
+                    let file = t.path.rsplit('/').next().unwrap_or_default();
+                    header.push_span(format!("{} {}", clean(file), t.location()).fg(INK));
+                    let n_replies = t.comments.total_count.saturating_sub(1);
+                    if n_replies > 0 {
+                        header.push_span(format!("   ↳ {n_replies}").fg(MUTED));
+                    }
+                    first.map(|c| c.preview()).unwrap_or_default()
+                }
+            };
+            let text = Line::from(format!("  {}", clean(preview).replace("**", ""))).fg(MUTED);
+            if selected == n {
+                lines.extend([header.bg(PANEL), text.bg(PANEL)]);
+            } else {
+                lines.extend([header, text]);
+            }
+        }
+        if lines.is_empty() {
+            match &self.reviews {
+                Load::Error(e) => lines.push(clean(e).fg(RED).into()),
+                Load::Loading(_) => lines.push("Loading inline threads…".fg(MUTED).into()),
+                _ => {}
+            }
+            match &self.bodies {
+                Load::Error(e) => lines.push(clean(e).fg(RED).into()),
+                Load::Loading(_) => lines.push("Loading PR reviews…".fg(MUTED).into()),
+                _ => {}
+            }
+            if lines.is_empty() {
+                lines.push("No reviews or inline threads".fg(MUTED).into());
+            }
+        }
+        lines
     }
 
     pub(super) fn draw_status_panel(
@@ -181,50 +279,7 @@ impl App {
         let offset = (selected + 1).saturating_sub(slots);
         let mut lines = Vec::<Line>::new();
         if review {
-            match &self.reviews {
-                Load::Loading(_) => lines.push("Loading review threads…".fg(MUTED).into()),
-                Load::Error(e) => lines.push(clean(e).fg(RED).into()),
-                Load::Ready(list) if list.is_empty() => {
-                    lines.push("No inline review threads".fg(MUTED).into())
-                }
-                Load::Ready(list) => {
-                    for (n, i) in self
-                        .thread_order()
-                        .into_iter()
-                        .enumerate()
-                        .skip(offset)
-                        .take(slots)
-                    {
-                        let Some(t) = list.get(i) else { continue };
-                        let mut header = Line::from(if selected == n { "› " } else { "  " });
-                        header.push_span(if t.is_resolved {
-                            "✓ Resolved ".fg(GREEN)
-                        } else {
-                            "● Open ".fg(GOLD)
-                        });
-                        let first = t.comments.nodes.first();
-                        let name = first.map(|c| clean(&c.author())).unwrap_or_default();
-                        header.push_span(format!("{name}  ").fg(BLUE).bold());
-                        if t.is_outdated {
-                            header.push_span("Outdated  ".fg(GOLD));
-                        }
-                        let file = t.path.rsplit('/').next().unwrap_or_default();
-                        header.push_span(format!("{} {}", clean(file), t.location()).fg(INK));
-                        let n_replies = t.comments.total_count.saturating_sub(1);
-                        if n_replies > 0 {
-                            header.push_span(format!("   ↳ {n_replies}").fg(MUTED));
-                        }
-                        let preview = first.map(|c| c.preview()).unwrap_or_default();
-                        let text =
-                            Line::from(format!("  {}", clean(preview).replace("**", ""))).fg(MUTED);
-                        if selected == n {
-                            lines.extend([header.bg(PANEL), text.bg(PANEL)]);
-                        } else {
-                            lines.extend([header, text]);
-                        }
-                    }
-                }
-            }
+            lines = self.review_lines(offset, slots, selected);
         } else {
             match &self.checks {
                 Load::Loading(_) => lines.push("Loading checks…".fg(MUTED).into()),
@@ -248,10 +303,15 @@ impl App {
             frame.render_widget(line, row(y));
         }
         let hint = if review {
-            "↑↓ select   Enter open   Esc back"
+            match (&self.reviews, &self.bodies) {
+                (Load::Error(_), Load::Error(_)) => "Reviews unavailable · r retry".fg(RED),
+                (Load::Error(_), _) => "Inline threads unavailable · r retry".fg(RED),
+                (_, Load::Error(_)) => "PR reviews unavailable · r retry".fg(RED),
+                _ => "↑↓ select   Enter open   Esc back".fg(MUTED),
+            }
         } else {
-            "↑↓ checks   Esc back"
+            "↑↓ checks   Esc back".fg(MUTED)
         };
-        frame.render_widget(hint.fg(MUTED), row(frame.area().height - 1));
+        frame.render_widget(hint, row(frame.area().height - 1));
     }
 }

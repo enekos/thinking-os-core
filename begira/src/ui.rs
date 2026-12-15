@@ -2,7 +2,7 @@ mod edit;
 mod status;
 use crate::github::{
     checks::{self, Check},
-    reviews::{self, Thread},
+    reviews::{self, ReviewBody, Thread},
 };
 use edit::Edit;
 use std::io::{self, Write};
@@ -24,7 +24,7 @@ use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::github::{Details, Pr};
-use crate::page::{BG, BLUE, Diagrams, GREEN, INK, MUTED, PANEL, Page, RED};
+use crate::page::{BG, BLUE, Diagrams, GREEN, INK, MUTED, PANEL, Page, RED, ReviewTarget, Reviews};
 use crate::process::Request;
 use crate::rex::Inbox;
 use unicode_width::UnicodeWidthStr;
@@ -94,10 +94,12 @@ struct App {
     height: usize,
     overlay: Overlay,
     reviews: Load<Vec<Thread>>,
+    bodies: Load<Vec<ReviewBody>>,
+    pending_review: Option<String>,
     checks: Load<Vec<Check>>,
     next_check: Option<Instant>,
-    expanded: Option<usize>,
-    thread_focus: Option<usize>,
+    expanded: Option<ReviewTarget>,
+    review_focus: Option<ReviewTarget>,
     notice: Option<String>,
     browser: Option<Request>,
     link: Rect,
@@ -119,10 +121,12 @@ impl App {
             height: 1,
             overlay: Overlay::None,
             reviews: Load::Ready(vec![]),
+            bodies: Load::Ready(vec![]),
+            pending_review: None,
             checks: Load::Ready(vec![]),
             next_check: None,
             expanded: None,
-            thread_focus: None,
+            review_focus: None,
             notice: None,
             browser: None,
             link: Rect::default(),
@@ -136,10 +140,11 @@ impl App {
     fn load(&mut self, index: usize) -> Result<()> {
         let pr = self.prs.get(index).context("Missing pull request")?;
         self.selected = index;
+        self.pending_review = pr.review_id.map(|id| id.to_string());
         self.next_check = None;
         self.overlay = Overlay::None;
         self.expanded = None;
-        self.thread_focus = None;
+        self.review_focus = None;
         self.notice = None;
         self.top = 0;
         self.jump_to_diff = false;
@@ -150,11 +155,13 @@ impl App {
             self.details = Load::Ready(serde_json::from_str(include_str!("demo.json"))?);
             self.patch = Load::Ready(include_str!("demo.diff").to_owned());
             self.reviews = Load::Ready(reviews::parse(include_str!("demo-reviews.json"))?);
+            self.bodies = Load::Ready(vec![]);
             self.checks = Load::Ready(checks::parse(include_str!("demo-checks.json"))?);
         } else {
             self.details = Load::start(pr.metadata());
             self.patch = Load::start(pr.diff());
             self.reviews = Load::start(pr.reviews());
+            self.bodies = Load::start(pr.review_bodies());
             self.checks = Load::start(pr.checks());
         }
         Ok(())
@@ -166,11 +173,14 @@ impl App {
         }
         let current = self.prs.get(self.selected).cloned();
         for pr in incoming.into_iter().rev() {
-            self.prs.retain(|p| p != &pr);
+            self.prs.retain(|p| !p.same_pull(&pr));
             self.prs.insert(0, pr);
         }
         self.prs.truncate(32);
-        if current.as_ref() != self.prs.first() {
+        // An explicit review link may point at a newly submitted review.
+        if self.prs.first().is_some_and(|new| {
+            new.review_id.is_some() || !current.as_ref().is_some_and(|old| old.same_pull(new))
+        }) {
             self.load(0)?;
         } else {
             self.selected = 0;
@@ -210,6 +220,7 @@ impl App {
             .poll(|s| serde_json::from_str(&s).context("Invalid GitHub PR response"));
         let diff = self.patch.poll(Ok);
         let reviews = self.reviews.poll(|s| reviews::parse(&s));
+        let bodies = self.bodies.poll(|s| reviews::parse_bodies(&s));
         let mut checks = self.checks.poll(|s| checks::parse(&s));
         if (checks || meta) && !self.demo {
             self.next_check = match (&self.details, &self.checks) {
@@ -243,10 +254,10 @@ impl App {
             self.notice = Some("Saved on GitHub".into());
         }
         let diagrams = self.diagrams.poll();
-        if meta || diff || reviews || finished || diagrams {
+        if meta || diff || reviews || bodies || finished || diagrams {
             self.page.width = 0;
         }
-        meta || diff || reviews || checks || edit || diagrams || browser_error
+        meta || diff || reviews || bodies || checks || edit || diagrams || browser_error
     }
 
     fn draw(&mut self, frame: &mut Frame) {
@@ -269,16 +280,43 @@ impl App {
             let Some(pr) = self.prs.get(self.selected) else {
                 return;
             };
+            if !matches!(self.bodies, Load::Loading(_))
+                && let Some(id) = self.pending_review.take()
+            {
+                if let Some(i) = self
+                    .bodies
+                    .items()
+                    .iter()
+                    .position(|b| b.full_database_id == id)
+                {
+                    self.expanded = Some(ReviewTarget::Body(i));
+                    self.review_focus = self.expanded;
+                } else {
+                    self.notice = Some(
+                        match self.bodies {
+                            Load::Error(_) => "PR reviews unavailable · r retry",
+                            _ => "No review text at this link · c reviews",
+                        }
+                        .into(),
+                    );
+                }
+            }
             self.page = Page::build(
                 width,
                 pr,
                 &self.details,
                 &self.patch,
-                self.reviews.items(),
-                self.expanded,
+                Reviews {
+                    threads: self.reviews.items(),
+                    bodies: self.bodies.items(),
+                    expanded: self.expanded,
+                },
                 &mut self.diagrams,
             );
-            if let Some(row) = self.thread_focus.and_then(|i| self.page.thread_rows.get(i)) {
+            if let Some(row) = self
+                .review_focus
+                .and_then(|target| self.page.review_row(target))
+            {
                 self.top = row.saturating_sub(1);
             }
             if self.jump_to_diff {
@@ -348,9 +386,8 @@ impl App {
         }
         self.top = self.top.min(max);
         let focus = self
-            .thread_focus
-            .and_then(|i| self.page.thread_rows.get(i))
-            .copied();
+            .review_focus
+            .and_then(|target| self.page.review_row(target));
         for (y, (pos, line)) in
             (y..area.height - 1).zip(self.page.rows.iter().enumerate().skip(self.top))
         {
@@ -372,9 +409,9 @@ impl App {
         }
         let remaining = usize::from(width).saturating_sub(footer.width());
         let keys = [
-            "o browser  d diff  f files  c threads  u next  i CI  l labels  e edit  ?  q",
-            "o browser  d diff  c threads  u next  i CI  l add  e edit  ?",
-            "o browser  d diff  c threads  i CI  l  e  ?",
+            "o browser  d diff  f files  c reviews  u next  i CI  l labels  e edit  ?  q",
+            "o browser  d diff  c reviews  u next  i CI  l add  e edit  ?",
+            "o browser  d diff  c reviews  i CI  l  e  ?",
             "o browser  d  c  u  i  l  e  ?",
             "o browser  ?",
         ]
@@ -402,7 +439,7 @@ impl App {
             );
             frame.render_widget(Clear, popup);
             frame.render_widget(Paragraph::new(
-                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Review threads\n  u U         Next / previous unresolved\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
+                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  u U         Next / previous unresolved\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
                 .wrap(Wrap{trim:false}).style(Style::new().fg(INK).bg(PANEL))
                 .block(Block::bordered().title(" Begira · Shortcuts ").border_style(Style::new().fg(BLUE))),popup);
         }
@@ -503,24 +540,30 @@ impl App {
         if !matches!(self.overlay, Overlay::None) {
             let (cursor, last, close) = match &mut self.overlay {
                 Overlay::Files(i) => (i, self.page.files.len().saturating_sub(1), 'f'),
-                Overlay::Reviews(i) => (i, self.reviews.items().len().saturating_sub(1), 'c'),
+                Overlay::Reviews(i) => (
+                    i,
+                    (self.reviews.items().len() + self.bodies.items().len()).saturating_sub(1),
+                    'c',
+                ),
                 Overlay::Checks(i) => (i, self.checks.items().len().saturating_sub(1), 'i'),
                 _ => return Ok(true),
             };
             let pos = *cursor;
             match key {
                 KeyCode::Char('q') | KeyCode::Esc => self.overlay = Overlay::None,
+                KeyCode::Char('r') if close == 'c' => self.load(self.selected)?,
                 KeyCode::Char(c) if c == close => self.overlay = Overlay::None,
                 KeyCode::Enter => {
                     if matches!(self.overlay, Overlay::Reviews(_)) {
-                        if let Some(i) = self.thread_order().get(pos) {
-                            self.jump_thread(*i);
+                        if let Some(target) = self.review_order().get(pos) {
+                            self.jump_review(*target);
                         }
                     } else if matches!(self.overlay, Overlay::Files(_))
                         && let Some(file) = self.page.files.get(pos)
                     {
                         self.top = file.row;
-                        self.thread_focus = None;
+                        self.pending_review = None;
+                        self.review_focus = None;
                         self.jump_to_diff = false;
                     }
                     self.overlay = Overlay::None;
@@ -539,8 +582,9 @@ impl App {
             return Ok(true);
         }
         self.jump_to_diff = false;
-        if !matches!(key, KeyCode::Char('u' | 'U')) {
-            self.thread_focus = None;
+        if !matches!(key, KeyCode::Char('u' | 'U' | 'c' | 'i' | 'f' | '?')) {
+            self.pending_review = None;
+            self.review_focus = None;
         }
         match key {
             KeyCode::Char('f') if !self.page.files.is_empty() => {
@@ -554,7 +598,12 @@ impl App {
             }
             KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
             KeyCode::Char('?') => self.overlay = Overlay::Help,
-            KeyCode::Char('c') => self.overlay = Overlay::Reviews(0),
+            KeyCode::Char('c') => {
+                let selected = self
+                    .review_focus
+                    .and_then(|target| self.review_order().iter().position(|t| *t == target));
+                self.overlay = Overlay::Reviews(selected.unwrap_or_default());
+            }
             KeyCode::Char('i') => self.overlay = Overlay::Checks(0),
             KeyCode::Char('u' | 'U') => self.next_unresolved(key == KeyCode::Char('U')),
             KeyCode::Char('l' | 'e') if !matches!(self.details, Load::Ready(_)) => {
@@ -650,6 +699,7 @@ impl App {
                 || matches!(self.details, Load::Loading(_))
                 || matches!(self.patch, Load::Loading(_))
                 || matches!(self.reviews, Load::Loading(_))
+                || matches!(self.bodies, Load::Loading(_))
                 || matches!(self.checks, Load::Loading(_))
                 || matches!(&self.overlay,Overlay::Edit(p) if p.pending());
             if !loading && inbox.is_none() && self.next_check.is_none()

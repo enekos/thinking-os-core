@@ -14,7 +14,7 @@ mod diff;
 mod markdown;
 mod reviews;
 mod syntax;
-use crate::github::reviews::Thread;
+use crate::github::reviews::{ReviewBody, Thread};
 use reviews::ReviewIndex;
 
 pub(crate) const BG: Color = Color::Rgb(17, 22, 32);
@@ -85,6 +85,18 @@ pub(crate) struct FileChange {
     pub(crate) unresolved: usize,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ReviewTarget {
+    Thread(usize),
+    Body(usize),
+}
+
+pub(crate) struct Reviews<'a> {
+    pub(crate) threads: &'a [Thread],
+    pub(crate) bodies: &'a [ReviewBody],
+    pub(crate) expanded: Option<ReviewTarget>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Page {
     pub(crate) header: Row,
@@ -93,18 +105,26 @@ pub(crate) struct Page {
     pub(crate) changes: usize,
     /// Row per GitHub review thread, including those outside the current diff.
     pub(crate) thread_rows: Vec<usize>,
+    pub(crate) body_rows: Vec<usize>,
     pub(crate) detached: Option<usize>,
     pub(crate) width: u16,
 }
 
 impl Page {
+    pub(crate) fn review_row(&self, target: ReviewTarget) -> Option<usize> {
+        match target {
+            ReviewTarget::Body(i) => self.body_rows.get(i),
+            ReviewTarget::Thread(i) => self.thread_rows.get(i),
+        }
+        .copied()
+    }
+
     pub(crate) fn build(
         width: u16,
         pr: &Pr,
         details: &Load<Details>,
         patch: &Load<String>,
-        threads: &[Thread],
-        expanded: Option<usize>,
+        feedback: Reviews<'_>,
         diagrams: &mut Diagrams,
     ) -> Self {
         let mut page = Self {
@@ -152,6 +172,7 @@ impl Page {
             page.message(details, "Loading pull request…");
         }
         page.header = header;
+        page.review_bodies(&feedback);
         page.changes = page.rows.len();
         let mut section = Line::from("Changes".fg(INK).bold());
         if let Load::Ready(info) = details {
@@ -167,8 +188,12 @@ impl Page {
             section.push_span(format!("  −{}", info.deletions).fg(RED));
         }
         page.rows.push(section);
-        let mut reviews = ReviewIndex::new(threads, expanded);
-        page.thread_rows.resize(threads.len(), 0);
+        let expanded = match feedback.expanded {
+            Some(ReviewTarget::Thread(i)) => Some(i),
+            _ => None,
+        };
+        let mut reviews = ReviewIndex::new(feedback.threads, expanded);
+        page.thread_rows.resize(feedback.threads.len(), 0);
         if let Load::Ready(data) = patch {
             page.diff(data, &mut reviews);
         } else {
