@@ -36,7 +36,7 @@ pub(super) fn page(total: usize, nodes: Value) -> Value {
 
 fn render(board: &Board, w: u16, h: u16) -> Result<String> {
     let mut t = Terminal::new(TestBackend::new(w, h))?;
-    t.draw(|f| board.draw(f))?;
+    t.draw(|f| board.draw(f, &mut Targets::default()))?;
     Ok(t.backend()
         .buffer()
         .content
@@ -169,5 +169,36 @@ fn the_default_view_keeps_three_actual_merges_below_my_open_prs() -> Result<()> 
     let detail = render(&board, 80, 22)?;
     assert!(detail.contains("› #42 ") && detail.contains("#40 "));
     assert_eq!(detail.matches("#42 ").count(), 1);
+    Ok(())
+}
+
+#[test]
+fn board_targets_follow_visible_cards_and_filters() -> Result<()> {
+    use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let mut b = Board::new("acme/repo");
+    b.apply(data::parse(
+        &json!([page(2, json!([pr(1, "sam", false), pr(2, "devon", false)]))]).to_string(),
+    )?);
+    let mut t = Terminal::new(TestBackend::new(72, 15))?;
+    let mut targets = Targets::default();
+    t.draw(|f| b.draw(f, &mut targets))?;
+    let hit = |column, row| {
+        targets.hit(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::empty(),
+        })
+    };
+    assert_eq!(hit(19, 0), Some(Click::Key(KeyCode::Char('m'))));
+    assert_eq!(hit(5, 1), Some(Click::Key(KeyCode::Char('d'))));
+    assert_eq!(hit(5, 5), hit(5, 6));
+    assert_eq!(
+        b.click(hit(5, 6).context("missing card")?),
+        Some(KeyCode::Enter)
+    );
+    assert_eq!(b.selected, 1);
+    assert_eq!(hit(5, 13), Some(Click::Merge(0)));
+    assert_eq!(hit(4, 14), Some(Click::Key(KeyCode::Enter)));
     Ok(())
 }

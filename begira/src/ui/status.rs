@@ -1,5 +1,6 @@
-use super::{App, Load, Overlay};
+use super::{App, Click, KeyCode, Load, Overlay};
 use crate::github::checks::{Check, State};
+use crate::github::reviews::ThreadAction;
 use crate::page::{BLUE, GOLD, GREEN, INK, MUTED, PANEL, RED, ReviewTarget, clean};
 use ratatui::style::{Color, Stylize};
 use ratatui::text::{Line, Span};
@@ -104,12 +105,29 @@ impl App {
             line.push_span("   ");
             line.push_span(body_label);
         }
-        let hint = "c reviews   i checks";
-        if line.width() + hint.len() + 2 <= width {
-            line.push_span(" ".repeat(width - line.width() - hint.len()));
-            line.push_span(hint.fg(MUTED));
-        }
         line
+    }
+
+    pub(super) fn draw_status(&mut self, frame: &mut Frame, bar: Rect) {
+        let line = self.status(bar.width);
+        let width = usize::from(bar.width);
+        if !self.overlay.editing() {
+            let ci = line.spans.first().map_or(0, Span::width).min(width);
+            self.targets.key(bar, 0, ci, KeyCode::Char('i'));
+            self.targets
+                .key(bar, ci, line.width().min(width) - ci, KeyCode::Char('c'));
+        }
+        let space = width.saturating_sub(line.width() + 2);
+        frame.render_widget(line, bar);
+        if matches!(self.overlay, Overlay::None)
+            && let Some(hint) = ["c reviews  t timeline  i checks", "t timeline"]
+                .into_iter()
+                .find(|h| h.len() <= space)
+        {
+            let w = u16::try_from(hint.len()).unwrap_or_default();
+            let at = Rect::new(bar.right() - w, bar.y, w, 1);
+            frame.render_widget(self.targets.shortcuts(at, hint).bg(PANEL), at);
+        }
     }
 
     pub(super) fn review_order(&self) -> Vec<ReviewTarget> {
@@ -188,7 +206,13 @@ impl App {
         }
     }
 
-    fn review_lines(&self, offset: usize, slots: usize, selected: usize) -> Vec<Line<'static>> {
+    fn review_lines(
+        &self,
+        offset: usize,
+        slots: usize,
+        selected: usize,
+        width: u16,
+    ) -> Vec<Line<'static>> {
         let mut lines = vec![];
         for (n, target) in self
             .review_order()
@@ -206,13 +230,7 @@ impl App {
                     header.push_span("◆ PR review ".fg(BLUE));
                     header.push_span(clean(&review.comment.author()).fg(BLUE).bold());
                     header.push_span(format!("  {}", review.verdict()).fg(MUTED));
-                    review
-                        .comment
-                        .body
-                        .trim()
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
+                    review.comment.preview()
                 }
                 ReviewTarget::Thread(i) => {
                     let Some(t) = self.data.reviews.items().get(i) else {
@@ -238,7 +256,11 @@ impl App {
                     first.map(|c| c.preview()).unwrap_or_default()
                 }
             };
-            let text = Line::from(format!("  {}", clean(preview).replace("**", ""))).fg(MUTED);
+            let preview = crate::page::fit(
+                &crate::page::preview(preview),
+                usize::from(width).saturating_sub(4),
+            );
+            let text = Line::from(format!("  │ {preview}")).fg(MUTED);
             if selected == n {
                 lines.extend([header.bg(PANEL), text.bg(PANEL)]);
             } else {
@@ -264,7 +286,7 @@ impl App {
     }
 
     pub(super) fn draw_status_panel(
-        &self,
+        &mut self,
         frame: &mut Frame,
         width: u16,
         margin: u16,
@@ -280,7 +302,7 @@ impl App {
         let offset = (selected + 1).saturating_sub(slots);
         let mut lines = Vec::<Line>::new();
         if review {
-            lines = self.review_lines(offset, slots, selected);
+            lines = self.review_lines(offset, slots, selected, width);
         } else {
             match &self.data.checks {
                 Load::Loading(_) => lines.push("Loading checks…".fg(MUTED).into()),
@@ -300,21 +322,52 @@ impl App {
                 }
             }
         }
+        let count = if review {
+            self.data.reviews.items().len() + self.data.bodies.items().len()
+        } else {
+            self.data.checks.items().len()
+        };
         for (y, line) in (2..frame.area().height - 1).zip(lines) {
             frame.render_widget(line, row(y));
+            let index = offset + usize::from(y - 2) / if review { 2 } else { 1 };
+            if index < count {
+                self.targets.bind(row(y), Click::Select(index));
+            }
         }
+        let bar = row(frame.area().height - 1);
         let hint = if review {
-            match (&self.data.reviews, &self.data.bodies) {
-                (Load::Error(_), Load::Error(_)) => "Reviews unavailable · r retry".fg(RED),
-                (Load::Error(_), _) => "Inline threads unavailable · r retry".fg(RED),
-                (_, Load::Error(_)) => "PR reviews unavailable · r retry".fg(RED),
-                _ if width >= 45 => "↑↓ select   Enter open   a approve   Esc back".fg(MUTED),
-                _ if width >= 32 => "Enter open  a approve  Esc back".fg(MUTED),
-                _ => "a approve  Esc back".fg(MUTED),
+            let error = match (&self.data.reviews, &self.data.bodies) {
+                (Load::Error(_), Load::Error(_)) => Some("Reviews unavailable · r retry"),
+                (Load::Error(_), _) => Some("Inline threads unavailable · r retry"),
+                (_, Load::Error(_)) => Some("PR reviews unavailable · r retry"),
+                _ => None,
+            };
+            if let Some(msg) = error {
+                self.targets.bind(bar, Click::Key(KeyCode::Char('r')));
+                frame.render_widget(msg.fg(RED), bar);
+                return;
+            }
+            let action = self
+                .selected_thread()
+                .and_then(|i| self.data.reviews.items().get(i))
+                .and_then(|t| t.action());
+            match (action, width) {
+                (Some(ThreadAction::Resolve), 54..) => {
+                    "Enter open  x resolve  t timeline  a approve  Esc back"
+                }
+                (Some(ThreadAction::Reopen), 54..) => {
+                    "Enter open  x reopen  t timeline  a approve  Esc back"
+                }
+                (Some(ThreadAction::Resolve), 37..) => "x resolve  t time  a approve  Esc back",
+                (Some(ThreadAction::Reopen), 37..) => "x reopen  t time  a approve  Esc back",
+                (Some(ThreadAction::Resolve), _) => "x resolve  Esc  a approve",
+                (Some(ThreadAction::Reopen), _) => "x reopen  Esc  a approve",
+                (None, 43..) => "Enter open  t timeline  a approve  Esc back",
+                _ => "Esc back  a approve  t timeline",
             }
         } else {
-            "↑↓ checks   Esc back".fg(MUTED)
+            "Esc back  ↑↓ checks"
         };
-        frame.render_widget(hint, row(frame.area().height - 1));
+        frame.render_widget(self.targets.shortcuts(bar, hint), bar);
     }
 }

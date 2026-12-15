@@ -12,6 +12,9 @@ mod diagrams;
 pub(crate) use diagrams::Diagrams;
 mod diff;
 mod markdown;
+use crate::mouse::Click;
+pub(crate) use markdown::preview;
+use ratatui::crossterm::event::KeyCode;
 mod reviews;
 mod syntax;
 use crate::github::reviews::{ReviewBody, Thread};
@@ -25,16 +28,31 @@ pub(crate) const BLUE: Color = Color::Rgb(126, 187, 255);
 pub(crate) const GOLD: Color = Color::Rgb(252, 201, 126);
 pub(crate) const GREEN: Color = Color::Rgb(106, 224, 167);
 pub(crate) const RED: Color = Color::Rgb(255, 143, 156);
-const VIOLET: Color = Color::Rgb(190, 166, 255);
+pub(crate) const VIOLET: Color = Color::Rgb(190, 166, 255);
 
 #[derive(Clone, Debug)]
 struct Markdown;
 impl tui_markdown::StyleSheet for Markdown {
-    fn heading(&self, _: u8) -> Style {
-        Style::new().fg(BLUE).bold()
+    fn heading(&self, level: u8) -> Style {
+        Style::new()
+            .fg(match level {
+                1 | 2 => BLUE,
+                3 => VIOLET,
+                _ => INK,
+            })
+            .bold()
     }
     fn heading_marker(&self, _: u8) -> &str {
         ""
+    }
+    fn list_marker(&self) -> Style {
+        Style::new().fg(BLUE).bold()
+    }
+    fn table_border(&self) -> Style {
+        Style::new().fg(MUTED)
+    }
+    fn table_header(&self) -> Style {
+        Style::new().fg(BLUE).bold()
     }
     fn code(&self) -> Style {
         Style::new().fg(GOLD).bg(PANEL)
@@ -55,6 +73,27 @@ pub(crate) fn clean(s: &str) -> String {
     s.chars()
         .filter(|c| !c.is_control() && !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
         .collect()
+}
+
+pub(crate) fn fit(value: &str, room: usize) -> String {
+    let value = clean(value);
+    if value.width() <= room {
+        return value;
+    }
+    if room == 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut used = 1;
+    for c in value.graphemes(true) {
+        used += c.width();
+        if used > room {
+            break;
+        }
+        out.push_str(c);
+    }
+    out.push('…');
+    out
 }
 
 pub(crate) fn label_color(label: &Label) -> Color {
@@ -101,6 +140,7 @@ pub(crate) struct Reviews<'a> {
 pub(crate) struct Page {
     pub(crate) header: Row,
     pub(crate) rows: Vec<Row>,
+    pub(crate) actions: std::collections::HashMap<usize, Click>,
     pub(crate) files: Vec<FileChange>,
     pub(crate) changes: usize,
     /// Row per GitHub review thread, including those outside the current diff.
@@ -187,6 +227,8 @@ impl Page {
             section.push_span(format!("+{}", info.additions).fg(GREEN));
             section.push_span(format!("  −{}", info.deletions).fg(RED));
         }
+        page.actions
+            .insert(page.changes, Click::Key(KeyCode::Char('f')));
         page.rows.push(section);
         let expanded = match feedback.expanded {
             Some(ReviewTarget::Thread(i)) => Some(i),
@@ -226,6 +268,7 @@ impl Page {
             " → ".fg(MUTED),
             clean(&info.base.name).fg(INK),
         ]));
+        let first_label = self.rows.len();
         let mut labels = Line::default();
         for label in &info.labels {
             let text = format!(" {} ", clean(&label.name));
@@ -237,6 +280,9 @@ impl Page {
         }
         if labels.width() > 0 {
             self.wrap(labels);
+        }
+        for row in first_label..self.rows.len() {
+            self.actions.insert(row, Click::Key(KeyCode::Char('l')));
         }
         self.rows.push(Line::default());
         let body = info.body.as_deref().unwrap_or("").trim();
@@ -265,20 +311,34 @@ impl Page {
 
     /// Keep word boundaries and inline Markdown styles, including wide glyphs.
     pub(crate) fn wrap(&mut self, line: Line<'_>) {
+        self.wrap_indented(line, String::new());
+    }
+
+    fn wrap_indented(&mut self, line: Line<'_>, indent: String) {
         let width = usize::from(self.width).max(1);
+        let indent = if indent.width() + 2 <= width {
+            indent
+        } else {
+            String::new()
+        };
+        let padding = indent.width();
+        let next = || {
+            let mut row = Line::default().style(line.style);
+            if !indent.is_empty() {
+                row.push_span(indent.clone().fg(MUTED));
+            }
+            row
+        };
         let mut row = Line::default().style(line.style);
         let mut used = 0;
         for span in line.spans {
             let style = line.style.patch(span.style);
             let mut chunk = String::new();
             for word in span.content.split_inclusive(char::is_whitespace) {
-                if used > 0 && used + word.trim_end().width() > width {
+                if used > padding && used + word.trim_end().width() > width {
                     row.push_span(Span::styled(std::mem::take(&mut chunk), style));
-                    self.rows.push(std::mem::replace(
-                        &mut row,
-                        Line::default().style(line.style),
-                    ));
-                    used = 0;
+                    self.rows.push(std::mem::replace(&mut row, next()));
+                    used = padding;
                 }
                 for g in word.graphemes(true) {
                     if used + g.width() > width {
@@ -286,11 +346,8 @@ impl Page {
                             continue;
                         }
                         row.push_span(Span::styled(std::mem::take(&mut chunk), style));
-                        self.rows.push(std::mem::replace(
-                            &mut row,
-                            Line::default().style(line.style),
-                        ));
-                        used = 0;
+                        self.rows.push(std::mem::replace(&mut row, next()));
+                        used = padding;
                     }
                     chunk.push_str(g);
                     used += g.width();

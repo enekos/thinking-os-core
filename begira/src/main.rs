@@ -2,6 +2,7 @@ mod board;
 mod github;
 mod hook;
 mod mermaid;
+mod mouse;
 mod page;
 mod process;
 mod rex;
@@ -15,11 +16,12 @@ const HELP: &str = "begira · GitHub PR reader
 
   begira <URL | owner/repo#number | number> ...
   begira demo       Open the offline example or print it when redirected
+  begira timeline <PR>        Commits, discussion and review requests
   begira board <owner/repo>   Review and deployment dashboard
   begira watch      Follow Claude Code and Codex in local Rex sessions
   begira hook       Handle a PostToolUse event from Claude Code or Codex on stdin
 
-  d diff    m diagrams    f files    c reviews    u/U unresolved    i CI
+  d diff    m diagrams    f files    c reviews    t timeline    x resolve/reopen    u/U unresolved    i CI
   a approve   o browser   l label   e edit   r refresh   [/] PRs   ? help   q quit";
 
 fn main() -> Result<()> {
@@ -31,6 +33,7 @@ fn main() -> Result<()> {
     };
     let mut inbox = None;
     let mut demo = false;
+    let mut start = ui::Start::Reader;
     let prs = match first {
         "-h" | "--help" => {
             println!("{HELP}");
@@ -41,6 +44,11 @@ fn main() -> Result<()> {
             return Ok(());
         }
         mermaid::WORKER => return mermaid::worker(),
+        "timeline" => {
+            ensure!(args.len() == 1, "Usage: begira timeline <PR>");
+            start = ui::Start::Timeline;
+            vec![Pr::parse(args.next().unwrap_or_default())?]
+        }
         "board" => {
             ensure!(args.len() == 1, "Usage: begira board <owner/repo>");
             return board::run(args.next().unwrap_or_default());
@@ -70,5 +78,5 @@ fn main() -> Result<()> {
         return ui::demo_preview(prs);
     }
     ensure!(interactive, "Open begira in an interactive terminal");
-    ui::run(prs, inbox, demo)
+    ui::run(prs, inbox, demo, start)
 }

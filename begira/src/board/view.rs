@@ -1,8 +1,8 @@
 use super::{
-    Board, Card, Filter,
+    Board, Card, Click, Filter, KeyCode, Targets,
     data::{Deployment, Merge, latest},
 };
-use crate::page::{BG, BLUE, GOLD, GREEN, INK, MUTED, PANEL, RED, clean};
+use crate::page::{BG, BLUE, GOLD, GREEN, INK, MUTED, PANEL, RED, clean, fit};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -10,31 +10,9 @@ use ratatui::{
     text::{Line, Span},
     widgets::Block,
 };
-use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 type Row = Line<'static>;
-
-fn fit(value: &str, room: usize) -> String {
-    let value = clean(value);
-    if value.width() <= room {
-        return value;
-    }
-    if room == 0 {
-        return String::new();
-    }
-    let mut out = String::new();
-    let mut used = 1;
-    for c in value.graphemes(true) {
-        used += c.width();
-        if used > room {
-            break;
-        }
-        out.push_str(c);
-    }
-    out.push('…');
-    out
-}
 
 fn right(line: &mut Row, width: usize, item: Span<'static>) {
     let gap = width.saturating_sub(line.width() + item.width());
@@ -220,7 +198,7 @@ fn deployment_row(d: &Deployment, width: usize, selected: bool) -> Row {
 }
 
 impl Board {
-    pub(super) fn draw(&self, frame: &mut Frame) {
+    pub(super) fn draw(&self, frame: &mut Frame, targets: &mut Targets) {
         let area = frame.area();
         frame.render_widget(Block::default().bg(BG).fg(INK), area);
         if area.width < 22 || area.height < 7 {
@@ -243,12 +221,13 @@ impl Board {
                 .iter()
                 .filter(|c| c.requested(&data.viewer))
                 .count();
-            for label in [
-                format!("  {} open", data.open.len()),
-                format!("  {mine} mine"),
-                format!("  {requests} requested"),
+            for (key, label) in [
+                ('t', format!("  {} open", data.open.len())),
+                ('m', format!("  {mine} mine")),
+                ('v', format!("  {requests} requested")),
             ] {
                 if header.width() + label.width() <= width {
+                    targets.key(row(0), header.width(), label.width(), KeyCode::Char(key));
                     header.push_span(label.fg(INK));
                 }
             }
@@ -260,13 +239,24 @@ impl Board {
         } else {
             "● Live".fg(GREEN)
         };
+        if width > header.width() + sync.width() {
+            targets.key(
+                row(0),
+                width - sync.width(),
+                sync.width(),
+                KeyCode::Char('r'),
+            );
+        }
         right(&mut header, width, sync);
         frame.render_widget(header, row(0));
         if self.help {
+            targets.clear();
+            targets.bind(area, Click::Key(KeyCode::Esc));
             let help = [
                 "  ↑↓ j/k    Select a PR",
                 "  Enter     Read PR and diff",
                 "  c         Comments and reviews",
+                "  T         Timeline and review requests",
                 "  a, y      Approve in PR or comments",
                 "  o         Open on GitHub",
                 "  m / v     Mine / review requested",
@@ -291,13 +281,15 @@ impl Board {
                 .map(clean)
                 .unwrap_or_else(|| "Loading pull requests and deployments…".into());
             frame.render_widget(text.fg(MUTED), row(2));
-            frame.render_widget("r retry  q close".fg(MUTED), row(area.height - 1));
+            let bar = row(area.height - 1);
+            frame.render_widget(targets.shortcuts(bar, "r retry  q close"), bar);
             return;
         };
         frame.render_widget(
             environments(data.deployments.as_deref(), width).bg(PANEL),
             row(1),
         );
+        targets.bind(row(1), Click::Key(KeyCode::Char('d')));
         let cards = self.cards();
         let deploy = self.history.is_some();
         let label = if deploy {
@@ -334,7 +326,9 @@ impl Board {
                     "Tab"
                 };
                 frame.render_widget(divider("Latest merges", hint, width), row(bottom));
-                for (y, merge) in (bottom + 1..).zip(recent) {
+                targets.bind(row(bottom), Click::Key(KeyCode::Tab));
+                for (y, (i, merge)) in (bottom + 1..).zip(recent.enumerate()) {
+                    targets.bind(row(y), Click::Merge(i));
                     frame.render_widget(merge_row(merge, &data.viewer, width), row(y));
                 }
             }
@@ -356,6 +350,7 @@ impl Board {
         let mut y = 3;
         for i in start..(start + capacity).min(count) {
             let selected = i == index;
+            targets.bind(row(y), Click::Select(i));
             if deploy {
                 if let Some(d) = data.deployments.as_ref().and_then(|v| v.get(i)) {
                     frame.render_widget(deployment_row(d, width, selected), row(y));
@@ -367,6 +362,7 @@ impl Board {
                 let bg = if selected { PANEL } else { BG };
                 frame.render_widget(title.bg(bg), row(y));
                 frame.render_widget(state.bg(bg), row(y + 1));
+                targets.bind(row(y + 1), Click::Select(i));
                 y += 2;
             }
         }
@@ -412,21 +408,22 @@ impl Board {
                 frame.render_widget(fit(&text, width).fg(MUTED), row(bottom - 1));
             }
         }
+        let bar = row(area.height - 1);
         let footer = if let Some(msg) = &self.message {
-            fit(msg, width).fg(RED)
+            Line::from(fit(msg, width).fg(RED))
         } else if deploy {
-            "↑↓ history   d back   r refresh".fg(BLUE)
+            targets.shortcuts(bar, "d back  r refresh  ↑↓ history")
         } else {
             let hint = [
-                "↵ read  c comments  d deploys  m mine  v requests  Tab merged  ?",
-                "↵ read  c comments  d deploys  m mine  Tab merged  ?",
-                "↵ read  c  d deploys  m mine  Tab  ?",
+                "↵ read  c reviews  T timeline  d deploys  m mine  v requests  Tab  ?",
+                "↵ read  c  T timeline  d deploys  m mine  Tab  ?",
+                "↵ read  c  T timeline  d  m  Tab  ?",
                 "↵ read  c  d  m  ?",
             ]
             .into_iter()
             .find(|h| h.width() <= width)
             .unwrap_or("?");
-            hint.fg(BLUE)
+            targets.shortcuts(bar, hint)
         };
         frame.render_widget(footer, row(area.height - 1));
     }

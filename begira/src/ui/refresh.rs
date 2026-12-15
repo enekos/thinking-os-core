@@ -1,6 +1,7 @@
 //! Initial results can paint independently. Background reads go into a second
 //! set of slots so the reader never goes blank or mixes two in-flight batches.
 use super::*;
+use crate::github::timeline::{self, History};
 
 pub(super) const PERIOD: Duration = Duration::from_secs(60);
 
@@ -11,29 +12,34 @@ pub(super) struct PullData {
     pub(super) reviews: Load<Vec<Thread>>,
     pub(super) bodies: Load<Vec<ReviewBody>>,
     pub(super) checks: Load<Vec<Check>>,
+    pub(super) timeline: Option<Load<History>>,
 }
 
 impl PullData {
     pub(super) fn new(pr: &Pr, demo: bool) -> Result<Self> {
         if !demo {
-            return Ok(Self::fetch(pr));
+            return Ok(Self::fetch(pr, false));
         }
         Ok(Self {
             details: Load::Ready(serde_json::from_str(include_str!("../demo.json"))?),
             patch: Load::Ready(include_str!("../demo.diff").to_owned()),
             reviews: Load::Ready(reviews::parse(include_str!("../demo-reviews.json"))?),
             bodies: Load::Ready(vec![]),
+            timeline: Some(Load::Ready(timeline::parse(include_str!(
+                "../demo-timeline.json"
+            ))?)),
             checks: Load::Ready(checks::parse(include_str!("../demo-checks.json"))?),
         })
     }
 
-    fn fetch(pr: &Pr) -> Self {
+    fn fetch(pr: &Pr, timeline: bool) -> Self {
         Self {
             details: Load::start(pr.metadata()),
             patch: Load::start(pr.diff()),
             reviews: Load::start(pr.reviews()),
             bodies: Load::start(pr.review_bodies()),
             checks: Load::start(pr.checks()),
+            timeline: timeline.then(|| Load::start(pr.timeline())),
         }
     }
 
@@ -43,6 +49,7 @@ impl PullData {
             || matches!(self.reviews, Load::Loading(_))
             || matches!(self.bodies, Load::Loading(_))
             || matches!(self.checks, Load::Loading(_))
+            || matches!(self.timeline, Some(Load::Loading(_)))
     }
 
     pub(super) fn poll(&mut self) -> bool {
@@ -53,7 +60,11 @@ impl PullData {
         let threads = self.reviews.poll(|s| reviews::parse(&s));
         let bodies = self.bodies.poll(|s| reviews::parse_bodies(&s));
         let checks = self.checks.poll(|s| checks::parse(&s));
-        details || patch || threads || bodies || checks
+        let timeline = self
+            .timeline
+            .as_mut()
+            .is_some_and(|t| t.poll(|s| timeline::parse(&s)));
+        details || patch || threads || bodies || checks || timeline
     }
 
     // Positions can change when someone adds a review or resolves a thread.
@@ -94,7 +105,7 @@ impl App {
         if self.demo {
             return false;
         }
-        if matches!(self.overlay, Overlay::Edit(_)) {
+        if self.overlay.editing() {
             // A response started before an edit could overwrite the saved change.
             if self.refreshing.take().is_some() {
                 self.next_refresh = now;
@@ -113,7 +124,7 @@ impl App {
             && !self.data.loading()
             && let Some(pr) = self.prs.get(self.selected)
         {
-            self.refreshing = Some(PullData::fetch(pr));
+            self.refreshing = Some(PullData::fetch(pr, self.data.timeline.is_some()));
             self.next_refresh = now + PERIOD;
         }
         false
@@ -141,7 +152,12 @@ impl App {
             .map(|f| (f.name.clone(), self.top - f.row));
 
         // A temporary GitHub failure should not erase a user's last good data.
+        let timeline_ok = match (&mut self.data.timeline, fresh.timeline) {
+            (Some(old), Some(new)) => old.replace_if_available(new),
+            _ => true,
+        };
         self.stale = [
+            timeline_ok,
             self.data.details.replace_if_available(fresh.details),
             self.data.patch.replace_if_available(fresh.patch),
             self.data.reviews.replace_if_available(fresh.reviews),
@@ -252,6 +268,43 @@ mod tests {
         assert!(app.refreshing.is_none());
         assert!(!app.poll_refresh(now + PERIOD + PERIOD));
         assert!(app.refreshing.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn timeline_keeps_the_selected_comment_through_resolution_and_refresh_failure() -> Result<()> {
+        use crate::ui::tests::render;
+        let mut app = demo()?;
+        app.show_timeline();
+        app.timeline_key(KeyCode::Char('u'));
+        assert!(render(&mut app, 70, 20)?.contains("› ● Open @devon"));
+        let mut fresh = demo()?.data;
+        if let Load::Ready(threads) = &mut fresh.reviews {
+            let t = threads.first_mut().context("missing thread")?;
+            t.is_resolved = true;
+            t.comments
+                .nodes
+                .first_mut()
+                .context("missing comment")?
+                .published_at = Some("2026-03-19T13:40:00Z".into());
+            threads.reverse();
+        }
+        app.apply_refresh(fresh);
+        let view = render(&mut app, 70, 20)?;
+        assert!(
+            view.contains("› ✓ Resolved @devon") && view.contains("1 open  ✓ 2 resolved"),
+            "{view}"
+        );
+        let mut failed = demo()?.data;
+        failed.timeline = Some(Load::Error("offline".into()));
+        app.apply_refresh(failed);
+        let cached = render(&mut app, 70, 20)?;
+        assert!(
+            cached.contains("Cached data") && cached.contains("abc1234"),
+            "{cached}"
+        );
+        app.timeline_key(KeyCode::Char('R'));
+        assert!(!app.overlay.editing());
         Ok(())
     }
 }

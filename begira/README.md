@@ -3,8 +3,12 @@
 Read a GitHub pull request beside a conversation or in a terminal of its own.
 The title, author, branches, labels and Markdown description flow into a
 unified diff. Click the PR number in the top bar or press `o` to open the
-current PR on GitHub in your default browser. Press `f` to see changed paths
-with per-file totals.
+current PR on GitHub in your default browser. Press `f` or click a file
+heading to see changed paths with per-file totals.
+
+Click the CI or review counts, labels, diagrams and shortcut labels to open
+their controls. Click a file, review or timeline row to open it. Click
+**Esc back** to return. The mouse wheel scrolls the active view.
 
 ## Standalone
 
@@ -16,6 +20,7 @@ cargo install --locked --path begira
 begira demo
 begira https://github.com/enekos/thinking-os-core/pull/18
 begira 'enekos/thinking-os-core#18' 'enekos/thinking-os-core#19'
+begira timeline enekos/thinking-os-core#18
 begira 18  # inside the corresponding checkout
 ```
 
@@ -26,7 +31,8 @@ a terminal pane to use keyboard and mouse controls.
 For real PRs, Begira reads
 GitHub metadata, reviews, CI and patch data independently through your
 `gh` account. Opening a PR never changes it. Begira asks for confirmation
-before publishing approvals, labels or description changes.
+before sending review requests, resolving or reopening threads, or publishing
+approvals, labels or description changes.
 
 | Key | Action |
 | --- | --- |
@@ -39,8 +45,10 @@ before publishing approvals, labels or description changes.
 | `f` | Pick a file with arrows or `j` / `k`, then Enter |
 | `n` / `p` | Next or previous file |
 | `c` | List PR reviews and inline threads, unresolved first. Press Enter to open one |
+| `t` | Open the timeline from the PR or comments panel |
 | `a` | Approve the PR from the reader or the `c` comments panel |
 | `u` / `U` | Jump to the next or previous unresolved thread |
+| `x` | Resolve or reopen the selected inline thread |
 | `i` | Inspect CI checks on the latest commit |
 | `l` | Search repository labels and add one |
 | `e` | Edit the PR description in Neovim |
@@ -69,6 +77,38 @@ Added and removed lines keep their backgrounds. Lines over 2 KiB and
 unrecognized languages use plain text. The browser shortcut uses `open` on
 macOS and `xdg-open` on Linux. In the demo it shows the example URL locally.
 
+## Timeline and follow-up reviews
+
+Press `t` in the reader or comments panel, or `T` on a selected dashboard PR.
+You can also run `begira timeline <PR>` with a URL, repository reference, or
+local PR number. The list shows the newest events first, using UTC commit
+dates, submission times, and comment publication times.
+
+Each inline comment and reply shows the thread's **current** GitHub state.
+A new commit or outdated line leaves an open thread open until someone
+resolves it. The header counts each thread once. General PR comments and
+review summaries have no resolution state. The summary compares the most
+recent human review with the current head. After a force push, the reviewed
+commit may be missing, so Begira shows **Different revision**.
+
+| Key | Action |
+| --- | --- |
+| `j` / `k`, arrows, mouse wheel | Move between events |
+| `g` / `G` | Follow the newest event or jump to the oldest |
+| `u` / `U` | Cycle through open threads, skipping replies |
+| Space | Read the full event, including who resolved a thread when available |
+| Enter | Jump to the thread in the diff, open a review, or read the event |
+| `x` | Resolve or reopen the selected comment's thread |
+| `R` | Choose a previous human reviewer on your own open, non-draft PR |
+| `r` / Esc | Refresh in place or go back |
+
+Use the arrows to select a reviewer and press `y` to send a GitHub review
+request. Esc cancels. Begira excludes bots and pending requests, shows how
+many threads are open, and checks for a changed head before sending.
+Review requests are disabled when the timeline is stale or incomplete.
+GitHub supplies up to 100 comments per thread in this view. Press `o` to
+inspect a longer thread on GitHub.
+
 ## Review and CI
 
 **PR reviews** shows the text reviewers submit for the whole PR, newest first,
@@ -79,10 +119,16 @@ Rex already has the PR open.
 
 The status bar counts unresolved **threads** once, even when they have several
 replies. Human and CodeRabbit comments appear directly below the relevant added,
-removed or unchanged line. Resolved threads stay folded until opened with `c`.
+removed or unchanged line. Click a folded thread's header or open it with `c`.
 The file picker shows the unresolved count for each file in the patch. Feedback
 on earlier revisions and lines missing from the patch is listed under **Outside
 the current diff**. Outdated feedback still counts until GitHub marks it resolved.
+
+Click **Resolve** underneath a thread, or select it with `u`, in the reviews
+list or in the timeline and press `x`. Check the file, line and replies, then
+click **y Resolve** or press `y`. Esc cancels. The same controls let you
+**Reopen** a resolved thread. Begira shows these actions when your GitHub
+account has permission. Resolving a reply resolves the entire thread.
 
 The CI indicator combines check runs and commit statuses. It shows the number
 of failures when a check fails, progress while checks run, or the number
@@ -93,6 +139,7 @@ query failed. Press `i` for individual results, with failures first.
 Each live reader refreshes its current PR every 60 seconds, even in an
 unfocused pane or after CI finishes. The title, description, labels, diff,
 inline threads, PR reviews and checks stay visible during the refresh.
+The timeline joins the same refresh cycle after you first open it.
 Begira keeps the last successful data for any failed request and warns
 when cached data is on screen. Updates wait while you edit the description
 or add a label. Press `r` for a manual reload. The demo stays offline.
@@ -136,7 +183,10 @@ Run `rex config check` and `rex config reload`, then use `rex do prs`
 inside Rex or choose **Pull requests and deployments** from the palette.
 
 Each pane lists your own open PRs first, followed by direct review requests
-and the rest of the team. **Latest merges** pins the three newest merges in
+and the rest of the team. Click the counts at the top to filter the list,
+a PR to read it, or the environment strip to see deployment history.
+Use **q back** to return from a PR to the board.
+**Latest merges** pins the three newest merges in
 the repository below the open list. GitHub's merge time determines their
 order, so a new comment on an older PR won't move it to the top. Press Tab
 to inspect a merge. The colored environment strip shows
@@ -149,6 +199,7 @@ doesn't prove that GitHub has a deployment record for the PR itself.
 | --- | --- |
 | `j` / `k`, arrows, Page Up / Page Down, `g` / `G` | Navigate |
 | Enter / `c` / `o` | Read the PR, open comments, or open GitHub |
+| `T` | Open the selected PR’s timeline |
 | `m` / `v` / `t` | My PRs, direct review requests, or all open PRs |
 | Tab | Toggle the ten most recently merged PRs |
 | `d` | Browse deployment history with environment, status, version, SHA and UTC time |

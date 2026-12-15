@@ -74,12 +74,16 @@ impl Page {
                     title.push_span(" ".repeat(room));
                     title.push_span(hint.fg(MUTED));
                 }
+                let start = self.rows.len();
                 self.rows.push(title);
                 let pad = columns.saturating_sub(size) / 2;
                 for line in art.lines() {
                     self.rows.push(paint(line, pad, 0, columns).bg(PANEL));
                 }
                 self.rows.push(Line::from(" ").bg(PANEL));
+                for row in start..self.rows.len() {
+                    self.actions.insert(row, super::Click::Diagram(start));
+                }
             }
         }
     }
@@ -189,7 +193,13 @@ impl Diagrams {
         true
     }
 
-    pub(crate) fn draw(&mut self, frame: &mut Frame, columns: u16, margin: u16) -> bool {
+    pub(crate) fn draw(
+        &mut self,
+        frame: &mut Frame,
+        columns: u16,
+        margin: u16,
+        targets: &mut crate::mouse::Targets,
+    ) -> bool {
         let Some(view) = &mut self.focus else {
             return false;
         };
@@ -235,23 +245,35 @@ impl Diagrams {
                 frame.render_widget(paint(line, pad, view.left, w), row(y));
             }
         }
-        let toggle = match &item.layout {
-            Load::Ready(_) if source => "   s diagram",
-            Load::Ready(_) => "   s source",
-            _ => "",
+        let bar = row(height - 1);
+        let mut keys = match &item.layout {
+            Load::Ready(_) if source => "Esc back  s diagram",
+            Load::Ready(_) => "Esc back  s source",
+            _ => "Esc back",
         };
-        let next = if self.items.len() > 1 {
-            "   n/p next"
-        } else {
-            ""
-        };
-        let keys = if w >= 42 {
-            format!("Esc back{toggle}   ↑↓←→ pan{next}")
-        } else {
-            let switch = if next.is_empty() { "" } else { " n/p" };
-            format!("Esc ↑↓←→{switch}{toggle}")
-        };
-        frame.render_widget(keys.fg(MUTED), row(height - 1));
+        if w < keys.len() {
+            keys = if source {
+                "Esc  s diagram"
+            } else {
+                "Esc  s source"
+            };
+        }
+        let mut line = targets.shortcuts(bar, keys);
+        if self.items.len() > 1 {
+            let at = bar.x + u16::try_from(line.width() + 2).unwrap_or_default();
+            if at < bar.right() {
+                line.push_span("  ");
+                line.spans.extend(
+                    targets
+                        .shortcuts(Rect::new(at, bar.y, bar.right() - at, 1), "p prev  n next")
+                        .spans,
+                );
+            }
+        }
+        if line.width() + 10 <= w {
+            line.push_span("  ↑↓←→ pan".fg(MUTED));
+        }
+        frame.render_widget(line, bar);
         true
     }
 }

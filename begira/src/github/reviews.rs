@@ -11,8 +11,10 @@ const QUERY: &str = r#"query Reviews($owner:String!, $repo:String!, $number:Int!
       reviewThreads(first:50, after:$endCursor) {
         totalCount pageInfo { hasNextPage endCursor }
         nodes {
-          id isResolved isOutdated subjectType path diffSide startLine line originalLine
-          comments(first:100) { totalCount nodes { author { login } body } }
+          id isResolved viewerCanResolve viewerCanUnresolve
+          isOutdated subjectType path diffSide startLine line originalLine
+          resolvedBy { login }
+          comments(first:100) { totalCount nodes { id author { login } body createdAt publishedAt } }
         }
       }
     }
@@ -68,6 +70,11 @@ pub(crate) enum Side {
 pub(crate) struct Thread {
     pub(crate) id: String,
     pub(crate) is_resolved: bool,
+    #[serde(default)]
+    viewer_can_resolve: bool,
+    #[serde(default)]
+    viewer_can_unresolve: bool,
+    pub(crate) resolved_by: Option<User>,
     pub(crate) is_outdated: bool,
     pub(crate) subject_type: String,
     pub(crate) path: String,
@@ -78,6 +85,42 @@ pub(crate) struct Thread {
     pub(crate) comments: Connection<Comment>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ThreadAction {
+    Resolve,
+    Reopen,
+}
+
+impl ThreadAction {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Resolve => "Resolve",
+            Self::Reopen => "Reopen",
+        }
+    }
+
+    fn payload(self, id: &str) -> Value {
+        let mutation = match self {
+            Self::Resolve => "resolveReviewThread",
+            Self::Reopen => "unresolveReviewThread",
+        };
+        let query = format!(
+            "mutation($id: ID!) {{
+                change: {mutation}(input: {{threadId: $id}}) {{
+                    thread {{ id isResolved resolvedBy {{ login }} viewerCanResolve viewerCanUnresolve }}
+                }}
+            }}"
+        );
+        json!({"query":query, "variables":{"id":id}})
+    }
+
+    pub(crate) fn submit(self, id: &str) -> Result<Request> {
+        let mut gh = Pr::gh();
+        gh.arg("graphql");
+        send(gh, "POST", self.payload(id))
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Connection<T> {
@@ -85,8 +128,12 @@ pub(crate) struct Connection<T> {
     pub(crate) nodes: Vec<T>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Comment {
+    pub(crate) id: Option<String>,
+    pub(crate) created_at: Option<String>,
+    pub(crate) published_at: Option<String>,
     author: Option<User>,
     pub(crate) body: String,
 }
@@ -116,7 +163,7 @@ impl Comment {
         first
     }
 
-    fn prepare(&mut self) {
+    pub(super) fn prepare(&mut self) {
         if self.author() != "CodeRabbit" {
             return;
         }
@@ -139,6 +186,52 @@ impl Comment {
 }
 
 impl Thread {
+    pub(crate) fn action(&self) -> Option<ThreadAction> {
+        match self.is_resolved {
+            false if self.viewer_can_resolve => Some(ThreadAction::Resolve),
+            true if self.viewer_can_unresolve => Some(ThreadAction::Reopen),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn apply_change(&mut self, action: ThreadAction, raw: &str) -> Result<()> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Updated {
+            id: String,
+            is_resolved: bool,
+            resolved_by: Option<User>,
+            viewer_can_resolve: bool,
+            viewer_can_unresolve: bool,
+        }
+        let mut response: Value = serde_json::from_str(raw)?;
+        if let Some(error) = response.pointer("/errors/0") {
+            anyhow::bail!("{}", error["message"].as_str().unwrap_or("GitHub error"));
+        }
+        let result: Updated = serde_json::from_value(
+            response
+                .pointer_mut("/data/change/thread")
+                .context("Missing thread")?
+                .take(),
+        )?;
+        ensure!(
+            result.id == self.id && result.is_resolved == (action == ThreadAction::Resolve),
+            "GitHub did not confirm the requested thread change"
+        );
+        self.is_resolved = result.is_resolved;
+        self.resolved_by = result.resolved_by;
+        self.viewer_can_resolve = result.viewer_can_resolve;
+        self.viewer_can_unresolve = result.viewer_can_unresolve;
+        Ok(())
+    }
+
+    pub(crate) fn change_in_demo(&mut self, action: ThreadAction) {
+        self.is_resolved = action == ThreadAction::Resolve;
+        self.resolved_by = self.is_resolved.then(|| User {
+            login: "mira".into(),
+        });
+    }
+
     pub(crate) fn location(&self) -> String {
         if self.subject_type == "FILE" {
             return "File".into();
@@ -227,6 +320,49 @@ pub(crate) fn parse(raw: &str) -> Result<Vec<Thread>> {
 mod tests {
     use super::*;
     #[test]
+    fn resolution_changes_only_after_github_confirms_the_id_and_state() -> Result<()> {
+        let mut threads = parse(include_str!("../demo-reviews.json"))?;
+        let t = threads.first_mut().context("missing thread")?;
+        assert_eq!(t.action(), Some(ThreadAction::Resolve));
+        let change = |id: &str, resolved: bool| {
+            json!({"data":{"change":{"thread":{
+                "id":id, "isResolved":resolved, "resolvedBy":resolved.then(||json!({"login":"devon"})),
+                "viewerCanResolve":!resolved,"viewerCanUnresolve":resolved
+            }}}})
+        };
+        let mut partial = change("thread0", true);
+        partial["errors"] = json!([{"message":"Forbidden"}]);
+        for invalid in [
+            change("thread1", true),
+            change("thread0", false),
+            partial,
+            Value::Null,
+        ] {
+            assert!(
+                t.apply_change(ThreadAction::Resolve, &invalid.to_string())
+                    .is_err()
+            );
+            assert!(!t.is_resolved && t.resolved_by.is_none());
+        }
+        for (action, mutation, resolved) in [
+            (ThreadAction::Resolve, "resolveReviewThread", true),
+            (ThreadAction::Reopen, "unresolveReviewThread", false),
+        ] {
+            assert_eq!(t.action(), Some(action));
+            let payload = action.payload(&t.id);
+            assert_eq!(payload.pointer("/variables/id"), Some(&json!("thread0")));
+            let query = payload["query"].as_str().context("missing query")?;
+            assert!(query.contains(&format!("change: {mutation}(input: {{threadId: $id}})")));
+            t.apply_change(action, &change("thread0", resolved).to_string())?;
+            assert_eq!(t.is_resolved, resolved);
+            assert_eq!(t.resolved_by.is_some(), resolved);
+        }
+        t.viewer_can_resolve = false;
+        assert_eq!(t.action(), None);
+        Ok(())
+    }
+
+    #[test]
     fn approval_is_scoped_to_the_reviewed_commit_and_comment_is_optional() {
         let sha = "a".repeat(40);
         let mut expected = json!({"event":"APPROVE", "commit_id":sha});
@@ -238,8 +374,11 @@ mod tests {
 
     #[test]
     fn keeps_bot_suggestions_and_removes_duplicate_prompt() {
-        let mut c=Comment{author:Some(User{login:"coderabbitai[bot]".into()}),
-            body:"<!-- generated -->\n**<picture>image</picture> Minor** · Performance\n\n**Check the cache first.**\n```suggestion\nlookup();\n```\n<!-- ai-agent-prompt:start -->hidden<!-- ai-agent-prompt:end -->".into()};
+        let mut c = Comment {
+            author: Some(User { login: "coderabbitai[bot]".into() }),
+            body:"<!-- generated -->\n**<picture>image</picture> Minor** · Performance\n\n**Check the cache first.**\n```suggestion\nlookup();\n```\n<!-- ai-agent-prompt:start -->hidden<!-- ai-agent-prompt:end -->".into(),
+            ..Default::default()
+        };
         c.prepare();
         assert_eq!(c.author(), "CodeRabbit");
         assert!(c.body.contains("**Minor** · Performance"));
@@ -286,6 +425,7 @@ mod tests {
                 login: "coderabbitai".into(),
             }),
             body: r#"**Findings** · <sub><picture><img alt="Major" /></picture></sub> 2"#.into(),
+            ..Default::default()
         };
         comment.prepare();
         assert_eq!(comment.body, "**Findings** · Major 2");

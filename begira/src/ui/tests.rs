@@ -1,7 +1,11 @@
 use super::*;
-use ratatui::{Terminal, backend::TestBackend, crossterm::event::KeyEvent};
+use ratatui::{
+    Terminal,
+    backend::TestBackend,
+    crossterm::event::{KeyEvent, MouseButton, MouseEventKind},
+};
 
-fn render(app: &mut App, w: u16, h: u16) -> Result<String> {
+pub(super) fn render(app: &mut App, w: u16, h: u16) -> Result<String> {
     let mut t = Terminal::new(TestBackend::new(w, h))?;
     t.draw(|f| app.draw(f))?;
     let buf = t.backend().buffer();
@@ -140,11 +144,11 @@ fn review_bodies_expand_without_affecting_unresolved_navigation() -> Result<()> 
     press(&mut app, KeyCode::Enter)?;
     let full = render(&mut app, 70, 18)?;
     assert!(
-        full.contains("›╭ @alex  Commented") && full.contains("final point"),
+        full.contains("›┌ @alex  Commented") && full.contains("final point"),
         "{full}"
     );
     press(&mut app, KeyCode::Char('u'))?;
-    assert!(render(&mut app, 60, 12)?.contains("›╭ ● Unresolved"));
+    assert!(render(&mut app, 60, 12)?.contains("›┌ ● Unresolved"));
     Ok(())
 }
 
@@ -161,7 +165,7 @@ fn incoming_review_link_focuses_an_existing_pull_after_reflow() -> Result<()> {
     for width in [65, 36] {
         let view = render(&mut app, width, 18)?;
         assert!(
-            view.contains("›╭ @alex") && view.contains("final point"),
+            view.contains("›┌ @alex") && view.contains("final point"),
             "{view}"
         );
     }
@@ -234,7 +238,7 @@ fn unresolved_navigation_skips_resolved_and_wraps() -> Result<()> {
         press(&mut app, KeyCode::Char(key))?;
         let view = render(&mut app, 55, 14)?;
         assert!(
-            view.contains(who) && view.contains("›╭ ● Unresolved"),
+            view.contains(who) && view.contains("›┌ ● Unresolved"),
             "{view}"
         );
     }
@@ -502,5 +506,310 @@ fn approval_requires_an_open_pr_and_a_known_commit() -> Result<()> {
         assert!(matches!(app.overlay, Overlay::None));
         assert!(app.notice.is_some());
     }
+    Ok(())
+}
+
+#[test]
+fn timeline_interleaves_commits_conversation_reviews_and_replies() -> Result<()> {
+    let mut app = demo()?;
+    press(&mut app, KeyCode::Char('c'))?;
+    press(&mut app, KeyCode::Char('t'))?;
+    let screen = render(&mut app, 82, 24)?;
+    let positions = [
+        "Timeline  ● 2 open  ✓ 1 resolved  ◆ 2 commits",
+        "1 commit since review · @devon",
+        "Comment @mira",
+        "abc1234",
+        "Open ↳ @mira",
+        "Changes requested @devon",
+        "Open @devon",
+        "Open CodeRabbit",
+        "Resolved @soren",
+        "def4567 @mira",
+    ]
+    .map(|text| {
+        screen
+            .find(text)
+            .unwrap_or_else(|| panic!("missing {text:?} in {screen}"))
+    });
+    assert!(
+        positions.windows(2).all(|p| p.first() < p.last()),
+        "{screen}"
+    );
+    assert!(screen.lines().nth(1).is_some_and(|s| s.ends_with("UTC")));
+    for (width, height) in [(16, 5), (26, 8), (42, 14), (80, 25)] {
+        let view = render(&mut app, width, height)?;
+        assert!(view.contains("Timeline"), "{view}");
+    }
+    press(&mut app, KeyCode::Down)?;
+    press(&mut app, KeyCode::Enter)?;
+    assert!(render(&mut app, 75, 12)?.contains("Cover the path where verification"));
+    press(&mut app, KeyCode::Esc)?;
+    press(&mut app, KeyCode::Char('u'))?;
+    assert!(render(&mut app, 48, 13)?.contains("› ● Open @devon"));
+    press(&mut app, KeyCode::Char('U'))?;
+    assert!(render(&mut app, 48, 13)?.contains("› ● Open CodeRabbit"));
+    press(&mut app, KeyCode::Down)?;
+    press(&mut app, KeyCode::Char(' '))?;
+    assert!(render(&mut app, 60, 12)?.contains("Resolved by @mira"));
+    press(&mut app, KeyCode::Esc)?;
+    press(&mut app, KeyCode::Enter)?;
+    assert!(render(&mut app, 76, 15)?.contains("Thanks for replacing"));
+    Ok(())
+}
+
+#[test]
+fn timeline_review_bodies_open_in_the_reader_and_missing_data_is_explicit() -> Result<()> {
+    let mut app = demo()?;
+    app.data.bodies = review_body()?;
+    if let Load::Ready(list) = &mut app.data.bodies {
+        list.first_mut().context("missing body")?.full_database_id = "44".into();
+    }
+    app.start_at(Start::Timeline);
+    let view = render(&mut app, 70, 25)?;
+    assert!(view.contains("Review summary"), "{view}");
+    for _ in 0..3 {
+        press(&mut app, KeyCode::Down)?
+    }
+    press(&mut app, KeyCode::Enter)?;
+    assert!(render(&mut app, 60, 14)?.contains("final point"));
+    app.data.reviews = Load::Error("offline".to_owned());
+    app.show_timeline();
+    let partial = render(&mut app, 70, 19)?;
+    assert!(partial.contains("Threads unavailable") && !partial.contains("0 open"));
+    press(&mut app, KeyCode::Char('R'))?;
+    assert!(!app.overlay.editing());
+    app.data.timeline = Some(Load::Error("offline".to_owned()));
+    assert!(render(&mut app, 70, 19)?.contains("Timeline unavailable"));
+    Ok(())
+}
+
+#[test]
+fn timeline_request_needs_explicit_confirmation_and_an_eligible_reviewer() -> Result<()> {
+    let mut app = demo()?;
+    app.show_timeline();
+    press(&mut app, KeyCode::Char('R'))?;
+    press(&mut app, KeyCode::Enter)?;
+    let view = render(&mut app, 64, 14)?;
+    assert!(
+        view.contains("Request review · abc1234")
+            && view.contains("› @devon")
+            && view.contains("y send"),
+        "{view}"
+    );
+    assert!(!view.contains("CodeRabbit") && !view.contains("unresolved"));
+    press(&mut app, KeyCode::Esc)?;
+    assert!(!app.overlay.editing());
+    press(&mut app, KeyCode::Char('R'))?;
+    press(&mut app, KeyCode::Char('y'))?;
+    assert!(render(&mut app, 62, 14)?.contains("Demo · Review requested from @devon"));
+    if let Load::Ready(info) = &mut app.data.details {
+        info.requested_reviewers.push(crate::github::User {
+            login: "devon".into(),
+        });
+    }
+    press(&mut app, KeyCode::Char('R'))?;
+    assert!(!app.overlay.editing());
+    assert!(render(&mut app, 60, 14)?.contains("Requested @devon"));
+    if let Load::Ready(info) = &mut app.data.details {
+        info.requested_reviewers.clear();
+        info.draft = true;
+    }
+    press(&mut app, KeyCode::Char('R'))?;
+    assert!(!app.overlay.editing());
+    if let Load::Ready(info) = &mut app.data.details {
+        info.draft = false;
+        info.head.sha = Some("changed".into());
+    }
+    press(&mut app, KeyCode::Char('R'))?;
+    assert!(!app.overlay.editing());
+    assert!(render(&mut app, 60, 14)?.contains("Head changed"));
+    Ok(())
+}
+
+fn click_text(app: &mut App, screen: &str, label: &str) -> Result<()> {
+    let (row, column) = screen
+        .lines()
+        .enumerate()
+        .find_map(|(y, line)| {
+            let (before, _) = line.split_once(label)?;
+            Some((y, before.width() + label.width() / 2))
+        })
+        .with_context(|| format!("Missing control {label:?} in {screen}"))?;
+    assert!(app.handle(Event::Mouse(event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        row: row.try_into()?,
+        column: column.try_into()?,
+        modifiers: KeyModifiers::empty(),
+    }))?);
+    Ok(())
+}
+
+#[test]
+fn mouse_opens_the_visible_file_review_diagram_and_check() -> Result<()> {
+    let mut app = demo()?;
+    let screen = render(&mut app, 82, 28)?;
+    click_text(&mut app, &screen, "m expand")?;
+    let diagram = render(&mut app, 62, 14)?;
+    click_text(&mut app, &diagram, "s source")?;
+    let source = render(&mut app, 62, 14)?;
+    assert!(source.contains("flowchart LR"));
+    click_text(&mut app, &source, "Esc back")?;
+    let screen = render(&mut app, 82, 14)?;
+    click_text(&mut app, &screen, "CI ◉ Running")?;
+    let checks = render(&mut app, 48, 9)?;
+    assert!(checks.contains("Queued"));
+    click_text(&mut app, &checks, "Esc back")?;
+    let screen = render(&mut app, 82, 14)?;
+    click_text(&mut app, &screen, "f files")?;
+    let files = render(&mut app, 42, 9)?;
+    click_text(&mut app, &files, "tests/cache.rs")?;
+    let patch = render(&mut app, 72, 10)?;
+    assert!(patch.contains("keeps_previous_release"), "{patch}");
+    click_text(&mut app, &patch, "2 unresolved")?;
+    press(&mut app, KeyCode::End)?;
+    let list = render(&mut app, 55, 7)?;
+    click_text(&mut app, &list, "Thanks for replacing")?;
+    let inline = render(&mut app, 72, 14)?;
+    assert!(
+        inline.contains("›┌ ✓ Resolved") && inline.contains("@soren"),
+        "{inline}"
+    );
+    Ok(())
+}
+
+#[test]
+fn click_resolve_requires_confirmation_then_updates_counts_and_navigation() -> Result<()> {
+    let mut app = demo()?;
+    render(&mut app, 76, 18)?;
+    press(&mut app, KeyCode::Char('u'))?;
+    let thread = render(&mut app, 76, 18)?;
+    assert!(!thread.contains(['╭', '╰', '╮', '╯']));
+    click_text(&mut app, &thread, "x Resolve")?;
+    let confirm = render(&mut app, 76, 18)?;
+    assert!(
+        confirm.contains("Resolve thread?")
+            && confirm.contains("L27  src/cache.rs")
+            && confirm.contains("@devon")
+    );
+    assert!(app.overlay.editing());
+    // An old reader target cannot activate behind the prompt.
+    click_text(&mut app, &thread, "2 unresolved")?;
+    press(&mut app, KeyCode::Enter)?;
+    assert!(app.overlay.editing());
+    click_text(&mut app, &confirm, "Esc cancel")?;
+    let again = render(&mut app, 76, 18)?;
+    assert!(again.contains("2 unresolved"));
+    click_text(&mut app, &again, "x Resolve")?;
+    let confirm = render(&mut app, 50, 9)?;
+    click_text(&mut app, &confirm, "y Resolve")?;
+    let resolved = render(&mut app, 76, 18)?;
+    assert!(
+        resolved.contains("1 unresolved")
+            && resolved.contains("2 resolved")
+            && resolved.contains("›┌ ✓ Resolved  L27"),
+        "{resolved}"
+    );
+    assert_eq!(
+        app.page.files.first().context("missing file")?.unresolved,
+        0
+    );
+    press(&mut app, KeyCode::Char('u'))?;
+    assert_eq!(app.review_focus, Some(ReviewTarget::Thread(1)));
+    Ok(())
+}
+
+#[test]
+fn keyboard_resolution_keeps_selected_thread_after_sorting_and_allows_reopening() -> Result<()> {
+    let mut app = demo()?;
+    app.data.bodies = review_body()?;
+    render(&mut app, 70, 18)?;
+    press(&mut app, KeyCode::Char('c'))?;
+    press(&mut app, KeyCode::Char('x'))?;
+    press(&mut app, KeyCode::Char('y'))?;
+    let list = render(&mut app, 70, 18)?;
+    assert!(list.contains("› ✓ Resolved @devon"), "{list}");
+    assert_eq!(app.selected_thread(), Some(0));
+    press(&mut app, KeyCode::Char('x'))?;
+    assert!(render(&mut app, 44, 8)?.contains("Reopen thread?"));
+    press(&mut app, KeyCode::Char('y'))?;
+    let list = render(&mut app, 70, 18)?;
+    assert!(list.contains("› ● Open @devon") && list.contains("2 unresolved"));
+    assert!(matches!(app.overlay, Overlay::Reviews(0)));
+    click_text(&mut app, &list, "Review summary")?;
+    press(&mut app, KeyCode::Char('x'))?;
+    assert!(!app.overlay.editing());
+    assert!(render(&mut app, 70, 18)?.contains("Select an inline thread"));
+    Ok(())
+}
+
+#[test]
+fn timeline_resolves_a_reply_as_one_thread_and_rejects_general_comments() -> Result<()> {
+    let mut app = demo()?;
+    let page = render(&mut app, 70, 18)?;
+    click_text(&mut app, &page, "t timeline")?;
+    press(&mut app, KeyCode::Char('x'))?;
+    assert!(!app.overlay.editing());
+    press(&mut app, KeyCode::Down)?;
+    press(&mut app, KeyCode::Down)?;
+    let timeline = render(&mut app, 80, 24)?;
+    assert!(timeline.contains("› ● Open ↳ @mira"));
+    click_text(&mut app, &timeline, "Space text")?;
+    let detail = render(&mut app, 80, 24)?;
+    click_text(&mut app, &detail, "x resolve")?;
+    let confirm = render(&mut app, 80, 24)?;
+    assert!(confirm.contains("all 2 comments"));
+    click_text(&mut app, &confirm, "y Resolve")?;
+    let detail = render(&mut app, 80, 24)?;
+    assert!(detail.contains("Resolved by @mira") && detail.contains("1 open  ✓ 2 resolved"));
+    press(&mut app, KeyCode::Esc)?;
+    let list = render(&mut app, 80, 24)?;
+    assert!(list.contains("Resolved @devon") && list.contains("› ✓ Resolved ↳ @mira"));
+    click_text(&mut app, &list, "Open CodeRabbit")?;
+    assert_eq!(app.review_focus, Some(ReviewTarget::Thread(1)));
+    Ok(())
+}
+
+#[test]
+fn label_picker_and_board_return_work_with_mouse_only() -> Result<()> {
+    let mut app = demo()?;
+    app.from_board = true;
+    let screen = render(&mut app, 80, 16)?;
+    click_text(&mut app, &screen, "ready for review")?;
+    let picker = render(&mut app, 80, 16)?;
+    click_text(&mut app, &picker, "needs tests")?;
+    let confirm = render(&mut app, 80, 16)?;
+    assert!(confirm.contains("Add “needs tests”"));
+    click_text(&mut app, &confirm, "Esc cancel")?;
+    let screen = render(&mut app, 80, 16)?;
+    assert!(!screen.contains("needs tests"));
+    assert!(screen.contains("q back"));
+    assert!(!app.handle(Event::Mouse(event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        row: 15,
+        column: 5,
+        modifiers: KeyModifiers::empty()
+    }))?);
+    Ok(())
+}
+
+#[test]
+fn double_click_does_not_confirm_a_newly_drawn_send_button() -> Result<()> {
+    let mut app = demo()?;
+    app.show_timeline();
+    let screen = render(&mut app, 16, 10)?;
+    assert!(screen.contains("u  R  Esc"), "{screen}");
+    let click = Event::Mouse(event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        row: 9,
+        column: 4,
+        modifiers: KeyModifiers::empty(),
+    });
+    app.handle(click.clone())?;
+    assert!(render(&mut app, 16, 10)?.contains("y send"));
+    app.handle(click)?;
+    assert!(app.overlay.editing());
+    press(&mut app, KeyCode::Esc)?;
+    assert!(app.notice.is_none());
     Ok(())
 }

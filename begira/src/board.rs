@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::github::{Pr, REPO, valid_repo};
 use crate::hook::Listener;
+use crate::mouse::{Click, Targets};
 use crate::process::Request;
 use crate::ui;
 
@@ -186,7 +187,7 @@ impl Board {
                 };
                 self.selected = 0;
             }
-            KeyCode::Enter | KeyCode::Char('c' | 'o') if self.history.is_none() => {
+            KeyCode::Enter | KeyCode::Char('c' | 'o' | 'T') if self.history.is_none() => {
                 if let Some(card) = self.cards().get(self.selected) {
                     let pr = Pr {
                         repo: self.repo.clone(),
@@ -203,7 +204,12 @@ impl Board {
                     } else {
                         // Don't leave a child blocked on a full pipe while reading.
                         self.request = None;
-                        ui::inspect(terminal, pr, key == KeyCode::Char('c'), listener)?;
+                        let start = match key {
+                            KeyCode::Char('c') => ui::Start::Reviews,
+                            KeyCode::Char('T') => ui::Start::Timeline,
+                            _ => ui::Start::Reader,
+                        };
+                        ui::inspect(terminal, pr, start, listener)?;
                         self.next = Instant::now();
                     }
                 }
@@ -213,7 +219,29 @@ impl Board {
         Ok(true)
     }
 
+    fn click(&mut self, action: Click) -> Option<KeyCode> {
+        match action {
+            Click::Key(key) => Some(key),
+            Click::Select(i) => {
+                if let Some(cursor) = &mut self.history {
+                    *cursor = i;
+                    return None;
+                }
+                self.selected = i;
+                Some(KeyCode::Enter)
+            }
+            Click::Merge(i) => {
+                self.filter = Filter::Merged;
+                self.selected = i;
+                Some(KeyCode::Enter)
+            }
+            _ => None,
+        }
+    }
+
     fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
+        let _mouse = ui::Mouse::capture()?;
+        let mut targets = Targets::default();
         let listener = Listener::bind().ok();
         let mut dirty = true;
         loop {
@@ -225,7 +253,8 @@ impl Board {
             }
             dirty |= self.poll();
             if dirty {
-                terminal.draw(|frame| self.draw(frame))?;
+                targets.clear();
+                terminal.draw(|frame| self.draw(frame, &mut targets))?;
                 dirty = false;
             }
             let delay = if self.request.is_some() || self.browser.is_some() {
@@ -239,6 +268,16 @@ impl Board {
                         if k.code == KeyCode::Char('c')
                             && k.modifiers.contains(KeyModifiers::CONTROL)
                             || !self.key(k.code, terminal, listener.as_ref())?
+                        {
+                            break;
+                        }
+                    }
+                    Event::Mouse(mouse) => {
+                        let Some(action) = targets.hit(mouse) else {
+                            continue;
+                        };
+                        if let Some(key) = self.click(action)
+                            && !self.key(key, terminal, listener.as_ref())?
                         {
                             break;
                         }
