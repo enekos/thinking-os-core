@@ -1,0 +1,175 @@
+# Begira
+
+Read a GitHub pull request beside a conversation or in a terminal of its own.
+The title, author, branches, labels and Markdown description flow into a
+unified diff. Click the PR number in the top bar or press `o` to open the
+current PR on GitHub in your default browser. Press `f` to see changed paths
+with per-file totals.
+
+## Standalone
+
+Use a Unix terminal, Rust 1.89 or newer and GitHub CLI authenticated with
+`gh auth login`. From the root of thinking-os-core, run
+
+```sh
+cargo install --locked --path begira
+begira demo
+begira https://github.com/enekos/thinking-os-core/pull/18
+begira 'enekos/thinking-os-core#18' 'enekos/thinking-os-core#19'
+begira 18  # inside the corresponding checkout
+```
+
+The demo works offline and keeps edits in memory. In a shell that captures
+input or output, `begira demo` prints a static preview and exits. Run it in
+a terminal pane to use keyboard and mouse controls.
+
+For real PRs, Begira reads
+GitHub metadata, reviews, CI and patch data independently through your
+`gh` account. Opening a PR never changes it. Adding a label or publishing an
+edited description requires write access and explicit confirmation.
+
+| Key | Action |
+| --- | --- |
+| `j` / `k`, arrows, mouse wheel | Scroll |
+| Space / `b`, Page Down / Page Up | Move by a page |
+| `g` / `G` | Jump to the start or end |
+| `d` | Jump between description and diff |
+| `o` or click the PR number | Open this PR in the browser |
+| `m` | Expand a Mermaid diagram in the description or draft preview |
+| `f` | Pick a file with arrows or `j` / `k`, then Enter |
+| `n` / `p` | Next or previous file |
+| `c` | List review threads, unresolved first. Press Enter to open one |
+| `u` / `U` | Jump to the next or previous unresolved thread |
+| `i` | Inspect CI checks on the latest commit |
+| `l` | Search repository labels and add one |
+| `e` | Edit the PR description in Neovim |
+| `]` / `[`, right / left arrows | Next or previous PR |
+| `r` | Fetch the current PR again |
+| `?`, Esc, `q` | Show help, dismiss a panel, or quit |
+
+## Diagrams and code
+
+Begira renders fenced `mermaid` blocks locally in the PR description and in
+the preview after editing. Flowcharts, sequence diagrams, class diagrams,
+state diagrams, entity relationships and pie charts are supported. Pie
+charts use horizontal bars. Complex layouts and colors can differ from
+GitHub. Horizontal flowcharts can turn vertically to fit a narrow pane.
+
+Press `m` to focus the first visible diagram. Use the arrow keys or
+`h j k l` to pan, `n` / `p` to switch diagrams and `s` to inspect the source.
+Esc returns to your previous scroll position. Layout runs in a separate
+local process with a two-second deadline. Begira tries the first eight
+diagrams, up to 8 KiB and 160 lines each. Unsupported, oversized or failed
+layouts fall back to source text.
+
+Diffs use file extensions to highlight code. Fenced code in descriptions,
+drafts and review threads uses the language after the opening fence.
+Added and removed lines keep their backgrounds. Lines over 2 KiB and
+unrecognized languages use plain text. The browser shortcut uses `open` on
+macOS and `xdg-open` on Linux. In the demo it shows the example URL locally.
+
+## Review and CI
+
+The status bar counts unresolved **threads** once, even when they have several
+replies. Human and CodeRabbit comments appear directly below the relevant added,
+removed or unchanged line. Resolved threads stay folded until opened with `c`.
+The file picker shows the unresolved count for each file in the patch. Feedback
+on earlier revisions and lines missing from the patch is listed under **Outside
+the current diff**. Outdated feedback still counts until GitHub marks it resolved.
+
+The CI indicator combines check runs and commit statuses. It shows the number
+of failures when a check fails, progress while checks run, or the number
+that passed on success. Narrow panes show a shorter status. **No runs** means
+GitHub has reported no checks on the latest commit. **Unavailable** means the
+query failed. Press `i` for individual results, with failures first. Open PRs
+with pending checks or no runs refresh CI every minute. Press `r` to reload
+everything.
+
+Begira reads up to 100 comments per thread and flags any remaining replies.
+GitHub responses are limited to 2 MiB of metadata, 8 MiB each for reviews,
+checks and patch data, and 40,000 rows before the diff is cut off. If GitHub
+refuses a large diff, the review threads are still available.
+
+## Edit a PR
+
+- Press `l` and type part of a label. Use ↑ / ↓ to select and Tab to complete.
+  Press Enter to review the choice, then `y` to add it. Existing labels stay
+  in place. Esc cancels.
+- Press `e` to open a temporary Markdown file in a clean Neovim session.
+  Vim or vi is used if Neovim is missing. Save and exit with `:wq` for a
+  rendered preview. Press `e` to revise it, `y` to publish or Esc to discard.
+  Begira rechecks the description before publishing. If someone changed it,
+  the preview stays open and the update is blocked.
+
+New mentions wait while a label or description edit is open, so the target PR
+stays fixed. To practice without changing GitHub, run `begira demo`.
+
+## Automatic Rex panes
+
+On macOS, with Rex and `gh` on your path, run this from the repository root.
+It builds the standalone binary into `~/.local/bin` and starts a per-user
+LaunchAgent. Run the same command after upgrading.
+
+```sh
+./begira/install-macos.sh enable
+```
+
+For a foreground listener on macOS or Linux, start Rex and run `begira watch`
+instead. A lock prevents multiple listeners for the same account. No changes
+to Claude Code, Codex or Rex configuration are required.
+
+Try pasting a GitHub PR URL into a Claude Code or Codex prompt in Rex.
+A link in a reply works too, including a terminal hyperlink with a short
+caption. Begira also understands `owner/repo#42`, `PR #42 in owner/repo`,
+and, inside a checkout with a github.com origin, `PR 42`, `pull request #42`
+and `#42`. It checks ambiguous issue numbers against the pulls endpoint before
+opening a pane. Use the full link when the agent runs in your home directory.
+
+The first mention splits the reporting pane on the right at 42% and leaves
+focus in the conversation. Later mentions update that same reader. Each
+source pane has its own history of up to 32 PRs. Closing the reader with
+`q` lets the next mention create a new split.
+
+When Begira has focus, the listener sets the active Rex tab label to the
+current PR title (up to 128 characters). Moving focus away or closing the
+pane restores the previous label. A manual rename while reviewing takes
+precedence. This also works for a standalone Begira pane in Rex while
+the listener is running.
+
+### What the listener sees
+
+The embedded Lua script runs through `rex do --all` on the local server.
+It uses Rex program status events and the foreground process ID to sample
+the reporting Claude Code or Codex terminal during a turn. It samples again
+when the agent finishes. The listener identifies submitted prompts and
+replies by their visible markers and skips common tool rows and the draft
+input. It uses the event's session and block IDs even when several Codex
+panes share one background process.
+
+Detection depends on the terminal UI. Collapsed pastes, text that scrolls
+away between samples, custom prompt markers or disabled program status
+reports can prevent detection. Run `begira <URL>` to open a PR directly.
+
+Screen content is parsed in memory. The listener keeps a lock and local
+Unix sockets in `~/.cache/begira`. Only repository names and PR numbers
+are sent to the reader. No prompts, transcripts or patches are written
+to the wiki or to a Begira log.
+
+### Manage the macOS listener
+
+```sh
+launchctl print "gui/$(id -u)/com.thinking-os.begira"
+./begira/install-macos.sh disable
+```
+
+Disabling removes the LaunchAgent and leaves `begira` installed. The watcher
+does not start the Rex server. If Rex is offline, launchd retries after a
+short delay.
+
+## Development
+
+Run `make check-begira` from the repository root for formatting, Clippy,
+offline tests and dependency checks. Run `cargo deny check` inside
+`begira/` for the dependency policy. For a live smoke test, mention two
+PRs in one Rex tab, verify focus stays in the source pane and switch
+between them with the arrow keys. Try a second tab to check isolation.

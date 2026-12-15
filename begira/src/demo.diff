@@ -1,0 +1,19 @@
+diff --git a/src/cache.rs b/src/cache.rs
+--- a/src/cache.rs
++++ b/src/cache.rs
+@@ -26,4 +26,6 @@ pub fn publish
+     let next = build()?;
+-    cache.clear();
++    if next.verified() {
++        cache.replace(next);
++    }
+     Ok(())
+ }
+diff --git a/tests/cache.rs b/tests/cache.rs
+--- a/tests/cache.rs
++++ b/tests/cache.rs
+@@ -44,2 +44,4 @@ fn keeps_previous_release()
+     build.fail();
++    publish(&build);
++    assert_eq!(cache.current(), stable);
+ }

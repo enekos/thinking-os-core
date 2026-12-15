@@ -44,6 +44,20 @@ jobs:
       - run: cargo install cargo-machete --version 0.9.1 --locked
       - run: cargo machete tools
 
+  begira:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: begira
+      - run: make lint-begira test-begira
+      - run: bash -n begira/install-macos.sh
+
   artalde:
     # eframe needs a desktop target; artalde's terminal actions are macOS-only.
     runs-on: macos-latest

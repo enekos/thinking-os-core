@@ -1,7 +1,8 @@
 # Working on thinking-os-core
 
 Engine only: `tools/` is the Rust graph pipeline (`sare`), watcher (`zaindu`)
-and viewer (`ikusi`). `artalde/` is a separate Cargo workspace for the agent UI.
+and viewer (`ikusi`). `artalde/` owns the agent UI and `begira/` owns the standalone
+GitHub PR reader and optional Rex listener.
 `skills/` holds linked agent workflows; `template/` is the new-wiki skeleton;
 `install.sh` builds, links skills and upgrades missing template files.
 
@@ -18,9 +19,10 @@ and viewer (`ikusi`). `artalde/` is a separate Cargo workspace for the agent UI.
 
 ## Commands
 
-`make help` lists targets. Two independent Rust workspaces: check the one you
-changed. `make check-tools` runs tools lint and tests; `make check-artalde`
-runs UI formatting, lint and tests; `make check` runs both. `make test-tools`
+`make help` lists targets. Check the Rust workspace you changed.
+`make check-tools` runs tools lint and tests; `make check-artalde`
+runs UI formatting, lint and tests. `make check-begira` covers the PR reader.
+`make check` runs all three. `make test-tools`
 is the quick offline suite. `make e2e` includes live GitHub reads.
 
 ## Bound the work
