@@ -25,7 +25,7 @@ pub(crate) const BLUE: Color = Color::Rgb(126, 187, 255);
 pub(crate) const GOLD: Color = Color::Rgb(252, 201, 126);
 pub(crate) const GREEN: Color = Color::Rgb(106, 224, 167);
 pub(crate) const RED: Color = Color::Rgb(255, 143, 156);
-const VIOLET: Color = Color::Rgb(190, 166, 255);
+pub(crate) const VIOLET: Color = Color::Rgb(190, 166, 255);
 
 #[derive(Clone, Debug)]
 struct Markdown;
@@ -55,6 +55,27 @@ pub(crate) fn clean(s: &str) -> String {
     s.chars()
         .filter(|c| !c.is_control() && !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
         .collect()
+}
+
+pub(crate) fn fit(value: &str, room: usize) -> String {
+    let value = clean(value);
+    if value.width() <= room {
+        return value;
+    }
+    if room == 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut used = 1;
+    for c in value.graphemes(true) {
+        used += c.width();
+        if used > room {
+            break;
+        }
+        out.push_str(c);
+    }
+    out.push('…');
+    out
 }
 
 pub(crate) fn label_color(label: &Label) -> Color {

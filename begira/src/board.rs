@@ -186,7 +186,7 @@ impl Board {
                 };
                 self.selected = 0;
             }
-            KeyCode::Enter | KeyCode::Char('c' | 'o') if self.history.is_none() => {
+            KeyCode::Enter | KeyCode::Char('c' | 'o' | 'T') if self.history.is_none() => {
                 if let Some(card) = self.cards().get(self.selected) {
                     let pr = Pr {
                         repo: self.repo.clone(),
@@ -203,7 +203,12 @@ impl Board {
                     } else {
                         // Don't leave a child blocked on a full pipe while reading.
                         self.request = None;
-                        ui::inspect(terminal, pr, key == KeyCode::Char('c'), listener)?;
+                        let start = match key {
+                            KeyCode::Char('c') => ui::Start::Reviews,
+                            KeyCode::Char('T') => ui::Start::Timeline,
+                            _ => ui::Start::Reader,
+                        };
+                        ui::inspect(terminal, pr, start, listener)?;
                         self.next = Instant::now();
                     }
                 }

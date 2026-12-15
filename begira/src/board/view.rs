@@ -2,7 +2,7 @@ use super::{
     Board, Card, Filter,
     data::{Deployment, Merge, latest},
 };
-use crate::page::{BG, BLUE, GOLD, GREEN, INK, MUTED, PANEL, RED, clean};
+use crate::page::{BG, BLUE, GOLD, GREEN, INK, MUTED, PANEL, RED, clean, fit};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -10,31 +10,9 @@ use ratatui::{
     text::{Line, Span},
     widgets::Block,
 };
-use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 type Row = Line<'static>;
-
-fn fit(value: &str, room: usize) -> String {
-    let value = clean(value);
-    if value.width() <= room {
-        return value;
-    }
-    if room == 0 {
-        return String::new();
-    }
-    let mut out = String::new();
-    let mut used = 1;
-    for c in value.graphemes(true) {
-        used += c.width();
-        if used > room {
-            break;
-        }
-        out.push_str(c);
-    }
-    out.push('…');
-    out
-}
 
 fn right(line: &mut Row, width: usize, item: Span<'static>) {
     let gap = width.saturating_sub(line.width() + item.width());
@@ -267,6 +245,7 @@ impl Board {
                 "  ↑↓ j/k    Select a PR",
                 "  Enter     Read PR and diff",
                 "  c         Comments and reviews",
+                "  T         Timeline and review requests",
                 "  a, y      Approve in PR or comments",
                 "  o         Open on GitHub",
                 "  m / v     Mine / review requested",
@@ -418,9 +397,9 @@ impl Board {
             "↑↓ history   d back   r refresh".fg(BLUE)
         } else {
             let hint = [
-                "↵ read  c comments  d deploys  m mine  v requests  Tab merged  ?",
-                "↵ read  c comments  d deploys  m mine  Tab merged  ?",
-                "↵ read  c  d deploys  m mine  Tab  ?",
+                "↵ read  c reviews  T timeline  d deploys  m mine  v requests  Tab  ?",
+                "↵ read  c  T timeline  d deploys  m mine  Tab  ?",
+                "↵ read  c  T timeline  d  m  Tab  ?",
                 "↵ read  c  d  m  ?",
             ]
             .into_iter()

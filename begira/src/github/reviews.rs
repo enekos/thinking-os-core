@@ -12,7 +12,8 @@ const QUERY: &str = r#"query Reviews($owner:String!, $repo:String!, $number:Int!
         totalCount pageInfo { hasNextPage endCursor }
         nodes {
           id isResolved isOutdated subjectType path diffSide startLine line originalLine
-          comments(first:100) { totalCount nodes { author { login } body } }
+          resolvedBy { login }
+          comments(first:100) { totalCount nodes { id author { login } body createdAt publishedAt } }
         }
       }
     }
@@ -68,6 +69,7 @@ pub(crate) enum Side {
 pub(crate) struct Thread {
     pub(crate) id: String,
     pub(crate) is_resolved: bool,
+    pub(crate) resolved_by: Option<User>,
     pub(crate) is_outdated: bool,
     pub(crate) subject_type: String,
     pub(crate) path: String,
@@ -85,8 +87,12 @@ pub(crate) struct Connection<T> {
     pub(crate) nodes: Vec<T>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Comment {
+    pub(crate) id: Option<String>,
+    pub(crate) created_at: Option<String>,
+    pub(crate) published_at: Option<String>,
     author: Option<User>,
     pub(crate) body: String,
 }
@@ -116,7 +122,7 @@ impl Comment {
         first
     }
 
-    fn prepare(&mut self) {
+    pub(super) fn prepare(&mut self) {
         if self.author() != "CodeRabbit" {
             return;
         }
@@ -238,8 +244,11 @@ mod tests {
 
     #[test]
     fn keeps_bot_suggestions_and_removes_duplicate_prompt() {
-        let mut c=Comment{author:Some(User{login:"coderabbitai[bot]".into()}),
-            body:"<!-- generated -->\n**<picture>image</picture> Minor** · Performance\n\n**Check the cache first.**\n```suggestion\nlookup();\n```\n<!-- ai-agent-prompt:start -->hidden<!-- ai-agent-prompt:end -->".into()};
+        let mut c = Comment {
+            author: Some(User { login: "coderabbitai[bot]".into() }),
+            body:"<!-- generated -->\n**<picture>image</picture> Minor** · Performance\n\n**Check the cache first.**\n```suggestion\nlookup();\n```\n<!-- ai-agent-prompt:start -->hidden<!-- ai-agent-prompt:end -->".into(),
+            ..Default::default()
+        };
         c.prepare();
         assert_eq!(c.author(), "CodeRabbit");
         assert!(c.body.contains("**Minor** · Performance"));
@@ -286,6 +295,7 @@ mod tests {
                 login: "coderabbitai".into(),
             }),
             body: r#"**Findings** · <sub><picture><img alt="Major" /></picture></sub> 2"#.into(),
+            ..Default::default()
         };
         comment.prepare();
         assert_eq!(comment.body, "**Findings** · Major 2");

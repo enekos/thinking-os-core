@@ -104,7 +104,7 @@ impl App {
             line.push_span("   ");
             line.push_span(body_label);
         }
-        let hint = "c reviews   i checks";
+        let hint = "c reviews   t timeline   i checks";
         if line.width() + hint.len() + 2 <= width {
             line.push_span(" ".repeat(width - line.width() - hint.len()));
             line.push_span(hint.fg(MUTED));
@@ -308,8 +308,8 @@ impl App {
                 (Load::Error(_), Load::Error(_)) => "Reviews unavailable · r retry".fg(RED),
                 (Load::Error(_), _) => "Inline threads unavailable · r retry".fg(RED),
                 (_, Load::Error(_)) => "PR reviews unavailable · r retry".fg(RED),
-                _ if width >= 45 => "↑↓ select   Enter open   a approve   Esc back".fg(MUTED),
-                _ if width >= 32 => "Enter open  a approve  Esc back".fg(MUTED),
+                _ if width >= 45 => "Enter open  t timeline  a approve  Esc back".fg(MUTED),
+                _ if width >= 32 => "Enter open  t time  a approve".fg(MUTED),
                 _ => "a approve  Esc back".fg(MUTED),
             }
         } else {

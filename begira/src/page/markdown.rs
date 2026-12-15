@@ -14,7 +14,7 @@ impl Page {
         self.markdown_blocks(body, Some(diagrams));
     }
 
-    pub(super) fn markdown(&mut self, body: &str) {
+    pub(crate) fn markdown(&mut self, body: &str) {
         self.markdown_blocks(body, None);
     }
 

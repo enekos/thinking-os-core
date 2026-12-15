@@ -1,0 +1,24 @@
+query Timeline($owner:String!, $repo:String!, $number:Int!, $endCursor:String) {
+  viewer { login }
+  repository(owner:$owner, name:$repo) {
+    pullRequest(number:$number) {
+      headRefOid
+      commits { totalCount }
+      comments { totalCount }
+      reviews { totalCount }
+      timelineItems(first:100, after:$endCursor, itemTypes:[PULL_REQUEST_COMMIT, ISSUE_COMMENT, PULL_REQUEST_REVIEW]) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          __typename
+          ... on PullRequestCommit {
+            commit { oid committedDate message author { name user { login } } }
+          }
+          ... on IssueComment { id author { login } createdAt body }
+          ... on PullRequestReview {
+            fullDatabaseId author { __typename login } state submittedAt commit { oid }
+          }
+        }
+      }
+    }
+  }
+}

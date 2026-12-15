@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 pub(crate) mod checks;
 pub(crate) mod reviews;
+pub(crate) mod timeline;
 use serde_json::{Value, json};
 use std::fmt;
 use std::io::Seek;
@@ -281,6 +282,8 @@ pub(crate) struct Details {
     pub(crate) draft: bool,
     pub(crate) labels: Vec<Label>,
     pub(crate) user: Option<User>,
+    #[serde(default)]
+    pub(crate) requested_reviewers: Vec<User>,
     pub(crate) head: Branch,
     pub(crate) base: Branch,
     pub(crate) additions: u64,

@@ -1,12 +1,12 @@
 [{"data":{"repository":{"pullRequest":{"reviewThreads":{"totalCount":3,"nodes":[
   {"id":"thread0","path":"src/cache.rs","subjectType":"LINE","diffSide":"RIGHT","line":27,"isResolved":false,"isOutdated":false,"comments":{"totalCount":2,"nodes":[
-    {"author":{"login":"devon"},"body":"Does this keep the last release if verification times out?"},
-    {"author":{"login":"mira"},"body":"Yes, it stays active. I'll add a timeout test."}
+    {"id":"note0","createdAt":"2026-03-19T13:10:00Z","author":{"login":"devon"},"body":"Does this keep the last release if verification times out?"},
+    {"id":"note1","createdAt":"2026-03-19T13:18:00Z","author":{"login":"mira"},"body":"Yes, it stays active. I'll add a timeout test."}
   ]}},
   {"id":"thread1","path":"tests/cache.rs","subjectType":"LINE","diffSide":"RIGHT","line":46,"isResolved":false,"isOutdated":false,"comments":{"totalCount":1,"nodes":[
-    {"author":{"login":"coderabbitai"},"body":"**Minor** · Add an assertion for the cached artifact as well as its identifier."}
+    {"id":"note2","createdAt":"2026-03-19T13:07:00Z","author":{"login":"coderabbitai"},"body":"**Minor** · Add an assertion for the cached artifact as well as its identifier."}
   ]}},
-  {"id":"thread2","path":"src/cache.rs","subjectType":"LINE","diffSide":"LEFT","line":27,"isResolved":true,"isOutdated":false,"comments":{"totalCount":1,"nodes":[
-    {"author":{"login":"soren"},"body":"Thanks for replacing the unconditional clear."}
+  {"id":"thread2","resolvedBy":{"login":"mira"},"path":"src/cache.rs","subjectType":"LINE","diffSide":"LEFT","line":27,"isResolved":true,"isOutdated":false,"comments":{"totalCount":1,"nodes":[
+    {"id":"note3","createdAt":"2026-03-19T13:04:00Z","author":{"login":"soren"},"body":"Thanks for replacing the unconditional clear."}
   ]}}
 ]}}}}}]

@@ -1,0 +1,10 @@
+[{"data":{"viewer":{"login":"mira"},"repository":{"pullRequest":{
+  "headRefOid":"abc1234567890123456789012345678901234567",
+  "commits":{"totalCount":2},"comments":{"totalCount":1},"reviews":{"totalCount":1},
+  "timelineItems":{"pageInfo":{"hasNextPage":false},"nodes":[
+    {"__typename":"PullRequestCommit","commit":{"oid":"def4567890123456789012345678901234567890","committedDate":"2026-03-19T13:00:00Z","message":"Keep the last verified release","author":{"name":"Mira","user":{"login":"mira"}}}},
+    {"__typename":"PullRequestReview","fullDatabaseId":"44","author":{"__typename":"User","login":"devon"},"state":"CHANGES_REQUESTED","submittedAt":"2026-03-19T13:11:00Z","commit":{"oid":"def4567890123456789012345678901234567890"}},
+    {"__typename":"PullRequestCommit","commit":{"oid":"abc1234567890123456789012345678901234567","committedDate":"2026-03-19T13:24:00Z","message":"Test cache retention after a timeout\n\nCover the path where verification does not finish.","author":{"name":"Mira","user":{"login":"mira"}}}},
+    {"__typename":"IssueComment","id":"issue1","author":{"login":"mira"},"body":"Added the timeout test. Ready for another look.","createdAt":"2026-03-19T13:25:00Z"}
+  ]}
+}}}}]

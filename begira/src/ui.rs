@@ -2,6 +2,7 @@ mod edit;
 mod refresh;
 use refresh::{PERIOD, PullData};
 mod status;
+mod timeline;
 use crate::github::{
     checks::{self, Check},
     reviews::{self, ReviewBody, Thread},
@@ -81,7 +82,14 @@ enum Overlay {
     Files(usize),
     Reviews(usize),
     Checks(usize),
+    Timeline(Box<timeline::View>),
     Edit(Box<Edit>),
+}
+
+impl Overlay {
+    fn editing(&self) -> bool {
+        matches!(self, Self::Edit(_)) || matches!(self, Self::Timeline(v) if v.requesting())
+    }
 }
 
 #[derive(Debug)]
@@ -133,6 +141,14 @@ impl App {
             wants_editor: false,
             jump_to_diff: false,
         })
+    }
+
+    fn start_at(&mut self, start: Start) {
+        match start {
+            Start::Reader => {}
+            Start::Reviews => self.overlay = Overlay::Reviews(0),
+            Start::Timeline => self.show_timeline(),
+        }
     }
 
     fn load(&mut self, index: usize) -> Result<()> {
@@ -203,6 +219,7 @@ impl App {
                 }
             }
         }
+        let request_changed = self.poll_review_request();
         let data_changed = self.data.poll();
         let refreshed = self.poll_refresh(Instant::now());
         let (edit, finished) = match (
@@ -220,7 +237,13 @@ impl App {
         if data_changed || finished || diagrams {
             self.page.width = 0;
         }
-        data_changed || refreshed || edit || finished || diagrams || browser_error
+        data_changed
+            || refreshed
+            || edit
+            || finished
+            || diagrams
+            || browser_error
+            || request_changed
     }
 
     fn draw(&mut self, frame: &mut Frame) {
@@ -317,11 +340,24 @@ impl App {
                 1,
             );
         }
-        frame.render_widget(self.status(width), row(1));
+        if !matches!(self.overlay, Overlay::Timeline(_)) {
+            frame.render_widget(self.status(width), row(1));
+        }
         if self.diagrams.draw(frame, width, margin) {
             return;
         }
         match &mut self.overlay {
+            Overlay::Timeline(view) => {
+                view.draw(
+                    frame,
+                    width,
+                    margin,
+                    &self.data,
+                    self.stale,
+                    self.refreshing.is_some(),
+                );
+                return;
+            }
             Overlay::Files(selected) => {
                 let index = *selected;
                 self.draw_files(frame, index, width, margin);
@@ -379,12 +415,13 @@ impl App {
         }
         let remaining = usize::from(width).saturating_sub(footer.width());
         let keys = [
-            "o browser  d diff  f files  c reviews  a approve  u next  i CI  l labels  e edit  ?  q",
-            "o browser  d diff  c reviews  a approve  u next  i CI  l  e  ?",
-            "o browser  d diff  c reviews  a approve  i CI  ?",
-            "o browser  d  c reviews  a approve  i  ?",
-            "o browser  c  a approve  ?",
-            "o  c  a approve  ?",
+            "o browser  d diff  f files  c reviews  t timeline  a approve  u next  i CI  l labels  e edit  ?  q",
+            "o browser  d diff  c reviews  t timeline  a approve  u next  i CI  l  e  ?",
+            "o browser  d diff  c reviews  t timeline  a approve  i CI  ?",
+            "o browser  c reviews  t timeline  a approve  ?",
+            "o browser  c  t timeline  a approve  ?",
+            "o  c  t timeline  a approve  ?",
+            "o  c  t time  a  ?",
             "o browser  ?",
         ]
         .into_iter()
@@ -407,11 +444,11 @@ impl App {
         if matches!(self.overlay, Overlay::Help) {
             let popup = area.centered(
                 ratatui::layout::Constraint::Max(47),
-                ratatui::layout::Constraint::Max(20),
+                ratatui::layout::Constraint::Max(21),
             );
             frame.render_widget(Clear, popup);
             frame.render_widget(Paragraph::new(
-                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  a           Approve PR (also in reviews)\n  u U         Next / previous unresolved\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
+                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  t           Timeline and review requests\n  a           Approve PR (also in reviews)\n  u U         Next / previous unresolved\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
                 .wrap(Wrap{trim:false}).style(Style::new().fg(INK).bg(PANEL))
                 .block(Block::bordered().title(" Begira · Shortcuts ").border_style(Style::new().fg(BLUE))),popup);
         }
@@ -506,6 +543,15 @@ impl App {
         }
         if matches!(self.overlay, Overlay::Help) {
             self.overlay = Overlay::None;
+            return Ok(true);
+        }
+        if matches!(self.overlay, Overlay::Timeline(_)) {
+            self.timeline_key(key);
+            return Ok(true);
+        }
+        if key == KeyCode::Char('t') && matches!(self.overlay, Overlay::None | Overlay::Reviews(_))
+        {
+            self.show_timeline();
             return Ok(true);
         }
         if key == KeyCode::Char('a')
@@ -667,7 +713,7 @@ impl App {
                 previous.clear();
                 dirty = true;
             }
-            if !matches!(self.overlay, Overlay::Edit(_))
+            if !self.overlay.editing()
                 && let Some(socket) = &inbox
             {
                 dirty |= self.receive(socket.receive()?)?;
@@ -691,6 +737,7 @@ impl App {
             let loading = self.browser.is_some()
                 || self.diagrams.pending()
                 || self.data.loading()
+                || matches!(&self.overlay, Overlay::Timeline(view) if view.sending())
                 || self.refreshing.is_some()
                 || matches!(&self.overlay,Overlay::Edit(p) if p.pending());
             if !loading && inbox.is_none() && self.demo
@@ -738,23 +785,29 @@ impl Drop for Mouse {
     }
 }
 
+#[derive(Debug)]
+pub(crate) enum Start {
+    Reader,
+    Reviews,
+    Timeline,
+}
+
 pub(crate) fn inspect(
     terminal: &mut DefaultTerminal,
     pr: Pr,
-    comments: bool,
+    start: Start,
     pushes: Option<&Listener>,
 ) -> Result<()> {
     let mut app = App::new(vec![pr], false)?;
-    if comments {
-        app.overlay = Overlay::Reviews(0);
-    }
+    app.start_at(start);
     execute!(io::stdout(), EnableMouseCapture)?;
     let _mouse = Mouse;
     app.run(terminal, None, pushes)
 }
 
-pub(crate) fn run(prs: Vec<Pr>, inbox: Option<Inbox>, demo: bool) -> Result<()> {
+pub(crate) fn run(prs: Vec<Pr>, inbox: Option<Inbox>, demo: bool, start: Start) -> Result<()> {
     let mut app = App::new(prs, demo)?;
+    app.start_at(start);
     ratatui::run(|terminal| {
         execute!(io::stdout(), EnableMouseCapture)?;
         let _mouse = Mouse;

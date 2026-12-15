@@ -1,7 +1,7 @@
 use super::*;
 use ratatui::{Terminal, backend::TestBackend, crossterm::event::KeyEvent};
 
-fn render(app: &mut App, w: u16, h: u16) -> Result<String> {
+pub(super) fn render(app: &mut App, w: u16, h: u16) -> Result<String> {
     let mut t = Terminal::new(TestBackend::new(w, h))?;
     t.draw(|f| app.draw(f))?;
     let buf = t.backend().buffer();
@@ -502,5 +502,123 @@ fn approval_requires_an_open_pr_and_a_known_commit() -> Result<()> {
         assert!(matches!(app.overlay, Overlay::None));
         assert!(app.notice.is_some());
     }
+    Ok(())
+}
+
+#[test]
+fn timeline_interleaves_commits_conversation_reviews_and_replies() -> Result<()> {
+    let mut app = demo()?;
+    press(&mut app, KeyCode::Char('c'))?;
+    press(&mut app, KeyCode::Char('t'))?;
+    let screen = render(&mut app, 82, 24)?;
+    let positions = [
+        "Timeline  ● 2 open  ✓ 1 resolved  ◆ 2 commits",
+        "1 commit since review · @devon",
+        "Comment @mira",
+        "abc1234",
+        "Open ↳ @mira",
+        "Changes requested @devon",
+        "Open @devon",
+        "Open CodeRabbit",
+        "Resolved @soren",
+        "def4567 @mira",
+    ]
+    .map(|text| {
+        screen
+            .find(text)
+            .unwrap_or_else(|| panic!("missing {text:?} in {screen}"))
+    });
+    assert!(
+        positions.windows(2).all(|p| p.first() < p.last()),
+        "{screen}"
+    );
+    assert!(screen.lines().nth(1).is_some_and(|s| s.ends_with("UTC")));
+    for (width, height) in [(16, 5), (26, 8), (42, 14), (80, 25)] {
+        let view = render(&mut app, width, height)?;
+        assert!(view.contains("Timeline"), "{view}");
+    }
+    press(&mut app, KeyCode::Down)?;
+    press(&mut app, KeyCode::Enter)?;
+    assert!(render(&mut app, 75, 12)?.contains("Cover the path where verification"));
+    press(&mut app, KeyCode::Esc)?;
+    press(&mut app, KeyCode::Char('u'))?;
+    assert!(render(&mut app, 48, 13)?.contains("› ● Open @devon"));
+    press(&mut app, KeyCode::Char('U'))?;
+    assert!(render(&mut app, 48, 13)?.contains("› ● Open CodeRabbit"));
+    press(&mut app, KeyCode::Down)?;
+    press(&mut app, KeyCode::Char(' '))?;
+    assert!(render(&mut app, 60, 12)?.contains("Resolved by @mira"));
+    press(&mut app, KeyCode::Esc)?;
+    press(&mut app, KeyCode::Enter)?;
+    assert!(render(&mut app, 76, 15)?.contains("Thanks for replacing"));
+    Ok(())
+}
+
+#[test]
+fn timeline_review_bodies_open_in_the_reader_and_missing_data_is_explicit() -> Result<()> {
+    let mut app = demo()?;
+    app.data.bodies = review_body()?;
+    if let Load::Ready(list) = &mut app.data.bodies {
+        list.first_mut().context("missing body")?.full_database_id = "44".into();
+    }
+    app.start_at(Start::Timeline);
+    let view = render(&mut app, 70, 25)?;
+    assert!(view.contains("Review summary"), "{view}");
+    for _ in 0..3 {
+        press(&mut app, KeyCode::Down)?
+    }
+    press(&mut app, KeyCode::Enter)?;
+    assert!(render(&mut app, 60, 14)?.contains("final point"));
+    app.data.reviews = Load::Error("offline".to_owned());
+    app.show_timeline();
+    let partial = render(&mut app, 70, 19)?;
+    assert!(partial.contains("Threads unavailable") && !partial.contains("0 open"));
+    press(&mut app, KeyCode::Char('R'))?;
+    assert!(!app.overlay.editing());
+    app.data.timeline = Some(Load::Error("offline".to_owned()));
+    assert!(render(&mut app, 70, 19)?.contains("Timeline unavailable"));
+    Ok(())
+}
+
+#[test]
+fn timeline_request_needs_explicit_confirmation_and_an_eligible_reviewer() -> Result<()> {
+    let mut app = demo()?;
+    app.show_timeline();
+    press(&mut app, KeyCode::Char('R'))?;
+    press(&mut app, KeyCode::Enter)?;
+    let view = render(&mut app, 64, 14)?;
+    assert!(
+        view.contains("Request review · abc1234")
+            && view.contains("› @devon")
+            && view.contains("y send"),
+        "{view}"
+    );
+    assert!(!view.contains("CodeRabbit") && !view.contains("unresolved"));
+    press(&mut app, KeyCode::Esc)?;
+    assert!(!app.overlay.editing());
+    press(&mut app, KeyCode::Char('R'))?;
+    press(&mut app, KeyCode::Char('y'))?;
+    assert!(render(&mut app, 62, 14)?.contains("Demo · Review requested from @devon"));
+    if let Load::Ready(info) = &mut app.data.details {
+        info.requested_reviewers.push(crate::github::User {
+            login: "devon".into(),
+        });
+    }
+    press(&mut app, KeyCode::Char('R'))?;
+    assert!(!app.overlay.editing());
+    assert!(render(&mut app, 60, 14)?.contains("Requested @devon"));
+    if let Load::Ready(info) = &mut app.data.details {
+        info.requested_reviewers.clear();
+        info.draft = true;
+    }
+    press(&mut app, KeyCode::Char('R'))?;
+    assert!(!app.overlay.editing());
+    if let Load::Ready(info) = &mut app.data.details {
+        info.draft = false;
+        info.head.sha = Some("changed".into());
+    }
+    press(&mut app, KeyCode::Char('R'))?;
+    assert!(!app.overlay.editing());
+    assert!(render(&mut app, 60, 14)?.contains("Head changed"));
     Ok(())
 }
