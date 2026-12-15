@@ -213,9 +213,7 @@ impl App {
             _ => (false, false),
         };
         if finished {
-            self.overlay = Overlay::None;
-            self.top = 0;
-            self.notice = Some("Saved on GitHub".into());
+            self.close_edit(true);
         }
         let diagrams = self.diagrams.poll();
         if data_changed || finished || diagrams {
@@ -380,10 +378,12 @@ impl App {
         }
         let remaining = usize::from(width).saturating_sub(footer.width());
         let keys = [
-            "o browser  d diff  f files  c reviews  u next  i CI  l labels  e edit  ?  q",
-            "o browser  d diff  c reviews  u next  i CI  l add  e edit  ?",
-            "o browser  d diff  c reviews  i CI  l  e  ?",
-            "o browser  d  c  u  i  l  e  ?",
+            "o browser  d diff  f files  c reviews  a approve  u next  i CI  l labels  e edit  ?  q",
+            "o browser  d diff  c reviews  a approve  u next  i CI  l  e  ?",
+            "o browser  d diff  c reviews  a approve  i CI  ?",
+            "o browser  d  c reviews  a approve  i  ?",
+            "o browser  c  a approve  ?",
+            "o  c  a approve  ?",
             "o browser  ?",
         ]
         .into_iter()
@@ -406,11 +406,11 @@ impl App {
         if matches!(self.overlay, Overlay::Help) {
             let popup = area.centered(
                 ratatui::layout::Constraint::Max(47),
-                ratatui::layout::Constraint::Max(19),
+                ratatui::layout::Constraint::Max(20),
             );
             frame.render_widget(Clear, popup);
             frame.render_widget(Paragraph::new(
-                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  u U         Next / previous unresolved\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
+                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  a           Approve PR (also in reviews)\n  u U         Next / previous unresolved\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
                 .wrap(Wrap{trim:false}).style(Style::new().fg(INK).bg(PANEL))
                 .block(Block::bordered().title(" Begira · Shortcuts ").border_style(Style::new().fg(BLUE))),popup);
         }
@@ -507,6 +507,12 @@ impl App {
             self.overlay = Overlay::None;
             return Ok(true);
         }
+        if key == KeyCode::Char('a')
+            && let Overlay::Reviews(i) = self.overlay
+        {
+            self.request_approval(Some(i));
+            return Ok(true);
+        }
         let step = self.height.saturating_sub(2).max(1);
         if !matches!(self.overlay, Overlay::None) {
             let (cursor, last, close) = match &mut self.overlay {
@@ -551,6 +557,10 @@ impl App {
             return Ok(true);
         }
         if self.diagrams.key(key, self.top) {
+            return Ok(true);
+        }
+        if key == KeyCode::Char('a') {
+            self.request_approval(None);
             return Ok(true);
         }
         self.jump_to_diff = false;

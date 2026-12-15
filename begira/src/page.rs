@@ -264,7 +264,7 @@ impl Page {
     }
 
     /// Keep word boundaries and inline Markdown styles, including wide glyphs.
-    fn wrap(&mut self, line: Line<'_>) {
+    pub(crate) fn wrap(&mut self, line: Line<'_>) {
         let width = usize::from(self.width).max(1);
         let mut row = Line::default().style(line.style);
         let mut used = 0;

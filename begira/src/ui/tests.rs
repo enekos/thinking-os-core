@@ -452,3 +452,55 @@ fn tab_titles_are_bounded_and_terminal_controls_are_inert() -> Result<()> {
     assert_eq!(app.title(), "acme/harbor#182");
     Ok(())
 }
+
+#[test]
+fn approve_from_the_pr_or_comments_requires_confirmation_and_preserves_position() -> Result<()> {
+    for from_comments in [false, true] {
+        let mut app = demo()?;
+        render(&mut app, 45, 14)?;
+        press(&mut app, KeyCode::Char('u'))?;
+        render(&mut app, 45, 14)?;
+        let top = app.top;
+        let focus = app.review_focus;
+        if from_comments {
+            press(&mut app, KeyCode::Char('c'))?;
+            press(&mut app, KeyCode::Down)?;
+        }
+        let view = render(&mut app, 45, 14)?;
+        assert!(view.contains("a approve"), "{view}");
+        press(&mut app, KeyCode::Char('a'))?;
+        press(&mut app, KeyCode::Enter)?;
+        let confirm = render(&mut app, 45, 14)?;
+        assert!(
+            confirm.contains("Approve PR #182?") && confirm.contains("abc12345"),
+            "{confirm}"
+        );
+        assert!(confirm.contains("e comment") && confirm.contains("y approve"));
+        press(&mut app, KeyCode::Esc)?;
+        assert!(app.notice.is_none());
+        assert_eq!(matches!(app.overlay, Overlay::Reviews(1)), from_comments);
+        press(&mut app, KeyCode::Char('a'))?;
+        press(&mut app, KeyCode::Char('y'))?;
+        assert!(render(&mut app, 45, 14)?.contains("Demo · Approved #182"));
+        assert_eq!(matches!(app.overlay, Overlay::Reviews(1)), from_comments);
+        assert_eq!(app.top, top);
+        assert_eq!(app.review_focus, focus);
+    }
+    Ok(())
+}
+
+#[test]
+fn approval_requires_an_open_pr_and_a_known_commit() -> Result<()> {
+    let mut app = demo()?;
+    for (state, sha) in [("closed", Some("a".repeat(40))), ("open", None)] {
+        let Load::Ready(info) = &mut app.data.details else {
+            anyhow::bail!("missing demo")
+        };
+        info.state = state.into();
+        info.head.sha = sha;
+        press(&mut app, KeyCode::Char('a'))?;
+        assert!(matches!(app.overlay, Overlay::None));
+        assert!(app.notice.is_some());
+    }
+    Ok(())
+}

@@ -18,7 +18,7 @@ const HELP: &str = "begira · GitHub PR reader
   begira hook       Handle a PostToolUse event from Claude Code or Codex on stdin
 
   d diff    m diagrams    f files    c reviews    u/U unresolved    i CI
-  o browser   l label   e edit     r refresh    [/] PRs    ? help    q quit";
+  a approve   o browser   l label   e edit   r refresh   [/] PRs   ? help   q quit";
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).take(34).collect();

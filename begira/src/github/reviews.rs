@@ -1,7 +1,8 @@
-use super::{Pr, Request, User, pages};
+use super::{Pr, Request, User, pages, send};
 use anyhow::{Context, Result, ensure};
 use regex::Regex;
 use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 const QUERY: &str = r#"query Reviews($owner:String!, $repo:String!, $number:Int!, $endCursor:String) {
@@ -31,7 +32,21 @@ const BODIES: &str = r#"query ReviewBodies($owner:String!, $repo:String!, $numbe
   }
 }"#;
 
+fn approval_payload(commit: &str, comment: &str) -> Value {
+    let mut payload = json!({"event": "APPROVE", "commit_id": commit});
+    if !comment.trim().is_empty() {
+        payload["body"] = Value::String(comment.to_owned());
+    }
+    payload
+}
+
 impl Pr {
+    pub(crate) fn approve(&self, commit: &str, comment: &str) -> Result<Request> {
+        let mut gh = Self::gh();
+        gh.arg(format!("repos/{}/pulls/{}/reviews", self.repo, self.number));
+        send(gh, "POST", approval_payload(commit, comment))
+    }
+
     pub(crate) fn review_bodies(&self) -> Result<Request> {
         self.graphql(BODIES)
     }
@@ -211,7 +226,15 @@ pub(crate) fn parse(raw: &str) -> Result<Vec<Thread>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    #[test]
+    fn approval_is_scoped_to_the_reviewed_commit_and_comment_is_optional() {
+        let sha = "a".repeat(40);
+        let mut expected = json!({"event":"APPROVE", "commit_id":sha});
+        assert_eq!(approval_payload(&sha, "  "), expected);
+        let comment = "Looks good.\n\n**Thanks!**";
+        expected["body"] = json!(comment);
+        assert_eq!(approval_payload(&sha, comment), expected);
+    }
 
     #[test]
     fn keeps_bot_suggestions_and_removes_duplicate_prompt() {

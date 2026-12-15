@@ -25,8 +25,8 @@ a terminal pane to use keyboard and mouse controls.
 
 For real PRs, Begira reads
 GitHub metadata, reviews, CI and patch data independently through your
-`gh` account. Opening a PR never changes it. Adding a label or publishing an
-edited description requires write access and explicit confirmation.
+`gh` account. Opening a PR never changes it. Begira asks for confirmation
+before publishing approvals, labels or description changes.
 
 | Key | Action |
 | --- | --- |
@@ -39,6 +39,7 @@ edited description requires write access and explicit confirmation.
 | `f` | Pick a file with arrows or `j` / `k`, then Enter |
 | `n` / `p` | Next or previous file |
 | `c` | List PR reviews and inline threads, unresolved first. Press Enter to open one |
+| `a` | Approve the PR from the reader or the `c` comments panel |
 | `u` / `U` | Jump to the next or previous unresolved thread |
 | `i` | Inspect CI checks on the latest commit |
 | `l` | Search repository labels and add one |
@@ -100,6 +101,16 @@ Begira reads up to 100 comments per thread and flags any remaining replies.
 GitHub responses are limited to 2 MiB of metadata, 8 MiB each for review bodies,
 threads, checks and patch data, and 40,000 rows before the diff is cut off. If GitHub
 refuses a large diff, the review threads are still available.
+
+## Approve a PR
+
+Press `a` from the reader or comments list, check the PR and commit, then
+press `y` to approve. To include a review comment, press `e` before confirming,
+write it in Neovim, save with `:wq` and review the preview. Esc cancels and
+returns to the same selection. Begira verifies the PR is still open and
+its head is unchanged, and submits the review for that commit. If a new
+commit arrives, press Esc and `r` to review the update. Approval leaves
+individual threads unchanged.
 
 ## Edit a PR
 

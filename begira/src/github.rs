@@ -306,6 +306,7 @@ pub(crate) struct Repository {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct Branch {
+    pub(crate) sha: Option<String>,
     pub(crate) repo: Option<Repository>,
     #[serde(rename = "ref")]
     pub(crate) name: String,

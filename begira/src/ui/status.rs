@@ -308,7 +308,9 @@ impl App {
                 (Load::Error(_), Load::Error(_)) => "Reviews unavailable · r retry".fg(RED),
                 (Load::Error(_), _) => "Inline threads unavailable · r retry".fg(RED),
                 (_, Load::Error(_)) => "PR reviews unavailable · r retry".fg(RED),
-                _ => "↑↓ select   Enter open   Esc back".fg(MUTED),
+                _ if width >= 45 => "↑↓ select   Enter open   a approve   Esc back".fg(MUTED),
+                _ if width >= 32 => "Enter open  a approve  Esc back".fg(MUTED),
+                _ => "a approve  Esc back".fg(MUTED),
             }
         } else {
             "↑↓ checks   Esc back".fg(MUTED)
