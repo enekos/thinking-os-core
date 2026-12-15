@@ -1,7 +1,7 @@
 use super::{Pr, Request, User, pages};
 use anyhow::{Context, Result, ensure};
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use std::sync::LazyLock;
 
 const QUERY: &str = r#"query Reviews($owner:String!, $repo:String!, $number:Int!, $endCursor:String) {
@@ -18,7 +18,24 @@ const QUERY: &str = r#"query Reviews($owner:String!, $repo:String!, $number:Int!
   }
 }"#;
 
+// GitHub paginates these independently. A submitted review can have a
+// body, inline threads, both, or neither. Only threads have resolution state.
+const BODIES: &str = r#"query ReviewBodies($owner:String!, $repo:String!, $number:Int!, $endCursor:String) {
+  repository(owner:$owner, name:$repo) {
+    pullRequest(number:$number) {
+      reviews(first:100, after:$endCursor) {
+        totalCount pageInfo { hasNextPage endCursor }
+        nodes { fullDatabaseId author { login } body state submittedAt }
+      }
+    }
+  }
+}"#;
+
 impl Pr {
+    pub(crate) fn review_bodies(&self) -> Result<Request> {
+        self.graphql(BODIES)
+    }
+
     pub(crate) fn reviews(&self) -> Result<Request> {
         self.graphql(QUERY)
     }
@@ -89,11 +106,14 @@ impl Comment {
         }
         // Skip the duplicated agent instructions, but keep the proposed code.
         static DECORATIONS: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(
-            r"(?is)<!--\s*ai-agent-prompt:start\s*-->.*?<!--\s*ai-agent-prompt:end\s*-->|<picture\b[^>]*>.*?</picture>|</?(?:details|summary)\b[^>]*>|<!--.*?-->"
-        ).expect("literal regex")
+            // Keep the text of CodeRabbit severity badges in review summaries.
+            Regex::new(concat!(
+                r"(?is)<!--\s*ai-agent-prompt:start\s*-->.*?<!--\s*ai-agent-prompt:end\s*-->|",
+                r#"<sub>\s*<picture>\s*(?:<source\b[^>]*>\s*)*<img\b[^>]*\balt="([^"]*)"[^>]*>\s*</picture>\s*</sub>|"#,
+                r"<picture\b[^>]*>.*?</picture>|</?(?:details|summary|sub)\b[^>]*>|<!--.*?-->"
+            )).expect("literal regex")
         });
-        let decorated = DECORATIONS.replace_all(&self.body, "");
+        let decorated = DECORATIONS.replace_all(&self.body, "$1");
         let text = decorated.trim();
         self.body = match text.strip_prefix("** ") {
             Some(rest) => format!("**{rest}"),
@@ -122,26 +142,63 @@ impl Thread {
     }
 }
 
-pub(crate) fn parse(raw: &str) -> Result<Vec<Thread>> {
-    let mut threads = Vec::new();
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReviewBody {
+    // GitHub returns BigInt as a string. Review IDs can exceed 32 bits.
+    pub(crate) full_database_id: String,
+    #[serde(flatten)]
+    pub(crate) comment: Comment,
+    state: String,
+    submitted_at: Option<String>,
+}
+
+impl ReviewBody {
+    pub(crate) fn verdict(&self) -> &'static str {
+        match self.state.as_str() {
+            "APPROVED" => "Approved",
+            "CHANGES_REQUESTED" => "Changes requested",
+            "DISMISSED" => "Dismissed",
+            _ => "Commented",
+        }
+    }
+}
+
+fn connection<T: DeserializeOwned>(raw: &str, name: &str) -> Result<Vec<T>> {
+    let path = format!("/data/repository/pullRequest/{name}");
+    let mut items = Vec::new();
     let mut expected = None;
     for mut page in pages(raw)? {
-        let value = page
-            .pointer_mut("/data/repository/pullRequest/reviewThreads")
-            .context("Missing reviews")?
-            .take();
-        let data: Connection<Thread> = serde_json::from_value(value)?;
-        ensure!(data.total_count <= 4000, "Too many review threads");
+        let value = page.pointer_mut(&path).context("Missing reviews")?.take();
+        let data: Connection<T> = serde_json::from_value(value)?;
+        ensure!(data.total_count <= 4000, "Too many reviews");
         ensure!(
             *expected.get_or_insert(data.total_count) == data.total_count,
-            "Threads changed while loading. Refresh to retry"
+            "Reviews changed while loading. Refresh to retry"
         );
-        threads.extend(data.nodes);
+        items.extend(data.nodes);
     }
     ensure!(
-        Some(threads.len()) == expected,
+        Some(items.len()) == expected,
         "Incomplete GitHub review response"
     );
+    Ok(items)
+}
+
+pub(crate) fn parse_bodies(raw: &str) -> Result<Vec<ReviewBody>> {
+    let mut bodies = connection::<ReviewBody>(raw, "reviews")?;
+    bodies.retain_mut(|review| {
+        review.comment.prepare();
+        review.submitted_at.is_some()
+            && review.state != "PENDING"
+            && !review.comment.body.trim().is_empty()
+    });
+    bodies.sort_by(|a, b| b.submitted_at.cmp(&a.submitted_at));
+    Ok(bodies)
+}
+
+pub(crate) fn parse(raw: &str) -> Result<Vec<Thread>> {
+    let mut threads = connection::<Thread>(raw, "reviewThreads")?;
     for thread in &mut threads {
         for comment in &mut thread.comments.nodes {
             comment.prepare();
@@ -168,6 +225,46 @@ mod tests {
                 && !c.body.contains("picture")
         );
         assert_eq!(c.preview(), "**Check the cache first.**");
+    }
+
+    #[test]
+    fn only_submitted_review_text_is_listed_across_pages() -> Result<()> {
+        let page = |nodes: Value| {
+            json!({"data":{"repository":{"pullRequest":{"reviews":{
+                "totalCount":5, "nodes":nodes
+            }}}}})
+        };
+        let first = page(json!([
+            {"fullDatabaseId":"1", "body":"  ", "state":"APPROVED", "submittedAt":"2026-01-01T10:00:00Z"},
+            {"fullDatabaseId":"2", "body":"Looks good", "state":"APPROVED", "submittedAt":"2026-01-01T11:00:00Z"},
+            {"fullDatabaseId":"3", "body":"Draft", "state":"PENDING", "submittedAt":null}
+        ]));
+        let second = page(json!([
+            {"fullDatabaseId":"4", "author":{"login":"coderabbitai"}, "body":"<!-- bot -->", "state":"COMMENTED", "submittedAt":"2026-01-01T12:00:00Z"},
+            {"fullDatabaseId":"6000000123", "author":{"login":"alex"}, "body":"Check the fallback", "state":"CHANGES_REQUESTED", "submittedAt":"2026-01-01T13:00:00Z"}
+        ]));
+        assert!(parse_bodies(&json!([first]).to_string()).is_err());
+        let reviews = parse_bodies(&json!([first, second]).to_string())?;
+        let [latest, earlier] = reviews.as_slice() else {
+            anyhow::bail!("unexpected reviews")
+        };
+        assert_eq!(latest.full_database_id, "6000000123");
+        assert_eq!(latest.comment.author(), "@alex");
+        assert_eq!(latest.verdict(), "Changes requested");
+        assert_eq!(earlier.verdict(), "Approved");
+        Ok(())
+    }
+
+    #[test]
+    fn review_summary_preserves_severity_badge_text() {
+        let mut comment = Comment {
+            author: Some(User {
+                login: "coderabbitai".into(),
+            }),
+            body: r#"**Findings** · <sub><picture><img alt="Major" /></picture></sub> 2"#.into(),
+        };
+        comment.prepare();
+        assert_eq!(comment.body, "**Findings** · Major 2");
     }
 
     #[test]

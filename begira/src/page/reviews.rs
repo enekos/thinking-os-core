@@ -1,4 +1,4 @@
-use super::{BLUE, GOLD, GREEN, MUTED, PANEL, Page, VIOLET, clean};
+use super::{BLUE, GOLD, GREEN, MUTED, PANEL, Page, ReviewTarget, Reviews, VIOLET, clean};
 use crate::github::reviews::{Side, Thread};
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -41,6 +41,39 @@ impl<'a> ReviewIndex<'a> {
 }
 
 impl Page {
+    pub(super) fn review_bodies(&mut self, feedback: &Reviews<'_>) {
+        const PREVIEW_ROWS: usize = 6;
+        if feedback.bodies.is_empty() {
+            return;
+        }
+        self.rows
+            .push(Line::from("PR reviews".fg(super::INK).bold()));
+        for (i, review) in feedback.bodies.iter().enumerate() {
+            self.body_rows.push(self.rows.len());
+            let name = clean(&review.comment.author());
+            let accent = if name == "CodeRabbit" { VIOLET } else { BLUE };
+            self.wrap(
+                Line::from(vec![
+                    format!("╭ {name}").fg(accent).bold(),
+                    format!("  {}", review.verdict()).fg(MUTED),
+                ])
+                .bg(PANEL),
+            );
+            let mut body = Self {
+                width: self.width.saturating_sub(3).max(1),
+                ..Default::default()
+            };
+            body.markdown(&review.comment.body);
+            if feedback.expanded != Some(ReviewTarget::Body(i)) && body.rows.len() > PREVIEW_ROWS {
+                body.rows.truncate(PREVIEW_ROWS);
+                body.rows
+                    .push(Line::from("…  c to open full review".fg(MUTED)));
+            }
+            self.review_card(body, accent);
+        }
+        self.rows.push(Line::default());
+    }
+
     pub(super) fn inline(&mut self, index: &mut ReviewIndex, key: Anchor) {
         let Some(file) = self.files.last() else {
             return;
@@ -130,6 +163,10 @@ impl Page {
                 format!("{missing} more replies on GitHub").fg(MUTED),
             ));
         }
+        self.review_card(body, accent);
+    }
+
+    fn review_card(&mut self, body: Self, accent: ratatui::style::Color) {
         for mut line in body.rows {
             line.spans.insert(0, "│  ".fg(accent));
             self.rows.push(line);

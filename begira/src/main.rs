@@ -15,7 +15,7 @@ const HELP: &str = "begira · GitHub PR reader
   begira demo       Open the offline example or print it when redirected
   begira watch      Follow Claude Code and Codex in local Rex sessions
 
-  d diff    m diagrams    f files    c threads    u/U unresolved    i CI
+  d diff    m diagrams    f files    c reviews    u/U unresolved    i CI
   o browser   l label   e edit     r refresh    [/] PRs    ? help    q quit";
 
 fn main() -> Result<()> {

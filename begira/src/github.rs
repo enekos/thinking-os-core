@@ -23,6 +23,7 @@ const MAX_MENTIONS: usize = 16;
 pub(crate) struct Pr {
     pub(crate) repo: String,
     pub(crate) number: NonZeroU64,
+    pub(crate) review_id: Option<NonZeroU64>,
 }
 
 impl fmt::Display for Pr {
@@ -66,7 +67,7 @@ static REFERENCES: LazyLock<Regex> = LazyLock::new(|| {
         |(?P<slug>{REPO})\#
         |(?:(?P<prefix>{REPO})\s+)?(?P<pr>pr|pull\s+request)\s*:?\s*\#?\s*
         |\#
-    )(?P<num>[1-9][0-9]{{0,19}})\b(?:\s+(?:in|on|for)\s+(?P<suffix>{REPO})\b)?"
+    )(?P<num>[1-9][0-9]{{0,19}})\b(?:\#pullrequestreview-(?P<review>[1-9][0-9]{{0,19}})\b)?(?:\s+(?:in|on|for)\s+(?P<suffix>{REPO})\b)?"
     ))
     .expect("literal regex")
 });
@@ -109,9 +110,15 @@ pub(crate) fn mentions(text: &str, local: impl Fn() -> Option<String>) -> Vec<Me
                 None => continue,
             },
         };
-        let pr = Pr { repo, number };
+        let review_id = caps.name("review").and_then(|id| id.as_str().parse().ok());
+        let pr = Pr {
+            repo,
+            number,
+            review_id,
+        };
         let ambiguous = caps.name("url").is_none() && caps.name("pr").is_none();
-        if let Some(old) = found.iter_mut().find(|old| old.pr == pr) {
+        if let Some(old) = found.iter_mut().find(|old| old.pr.same_pull(&pr)) {
+            old.pr.review_id = old.pr.review_id.or(review_id);
             old.ambiguous &= ambiguous;
         } else {
             found.push(Mention { pr, ambiguous });
@@ -139,8 +146,16 @@ impl Pr {
         refs.pop().map(|m| m.pr).context("Missing pull request")
     }
 
+    pub(crate) fn same_pull(&self, other: &Self) -> bool {
+        self.repo == other.repo && self.number == other.number
+    }
+
     pub(crate) fn url(&self) -> String {
-        format!("https://github.com/{}/pull/{}", self.repo, self.number)
+        let mut url = format!("https://github.com/{}/pull/{}", self.repo, self.number);
+        if let Some(id) = self.review_id {
+            url.push_str(&format!("#pullrequestreview-{id}"));
+        }
+        url
     }
 
     pub(crate) fn open_browser(&self) -> Result<Request> {
