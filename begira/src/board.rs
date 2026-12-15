@@ -27,7 +27,7 @@ enum Filter {
 struct Board {
     repo: String,
     snapshot: Option<Snapshot>,
-    request: Option<Request>,
+    request: Option<data::Fetch>,
     with_deployments: bool,
     browser: Option<Request>,
     next: Instant,
@@ -71,7 +71,7 @@ impl Board {
                 .iter()
                 .filter(|c| c.requested(&data.viewer))
                 .collect(),
-            Filter::Merged => data.merged.iter().collect(),
+            Filter::Merged => data.merged.iter().map(|m| &m.card).collect(),
         }
     }
 
@@ -96,7 +96,7 @@ impl Board {
 
     fn start(&mut self, deployments: bool) {
         self.with_deployments = deployments;
-        match data::fetch(&self.repo, deployments) {
+        match data::Fetch::start(&self.repo, deployments) {
             Ok(request) => self.request = Some(request),
             Err(err) => self.message = Some(format!("{err:#}")),
         }
@@ -115,9 +115,9 @@ impl Board {
             }
         }
         if let Some(request) = &mut self.request {
-            let result = match request.poll() {
+            let result = match request.poll(&self.repo, self.with_deployments) {
                 Ok(None) => return false,
-                Ok(Some(raw)) => data::parse(&raw),
+                Ok(Some(data)) => Ok(data),
                 Err(err) => Err(err),
             };
             self.request = None;

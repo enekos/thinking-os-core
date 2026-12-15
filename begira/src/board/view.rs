@@ -1,6 +1,6 @@
 use super::{
     Board, Card, Filter,
-    data::{Deployment, latest},
+    data::{Deployment, Merge, latest},
 };
 use crate::page::{BG, BLUE, GOLD, GREEN, INK, MUTED, PANEL, RED, clean};
 use ratatui::{
@@ -102,7 +102,8 @@ fn card_heading(card: &Card, selected: bool, width: usize, viewer: &str) -> Row 
     } else {
         format!("@{}", fit(card.author(), 15))
     };
-    let show_by = width >= by.width() + row.width() + 19;
+    let title_min = if card.author() == viewer { 5 } else { 19 };
+    let show_by = width >= by.width() + row.width() + title_min;
     let room = width.saturating_sub(row.width() + if show_by { by.width() + 2 } else { 0 });
     row.push_span(fit(&card.title, room).fg(INK).bold());
     if show_by {
@@ -141,6 +142,16 @@ fn card_status(card: &Card, viewer: &str, merged: bool, width: usize) -> Row {
     if row.width() + 6 <= width {
         row.push_span(format!("  CI {ci}").fg(color));
     }
+    let rollout = deployment_badges(card);
+    let gap = width.saturating_sub(row.width() + rollout.width());
+    if gap > 0 {
+        row.push_span(" ".repeat(gap));
+        row.spans.extend(rollout.spans);
+    }
+    row
+}
+
+fn deployment_badges(card: &Card) -> Row {
     let mut rollout = Line::default();
     match card.rollouts() {
         None => rollout.push_span("Deploy ?".fg(MUTED)),
@@ -152,12 +163,42 @@ fn card_status(card: &Card, viewer: &str, merged: bool, width: usize) -> Row {
             }
         }
     }
-    let gap = width.saturating_sub(row.width() + rollout.width());
-    if gap > 0 {
+    rollout
+}
+
+fn merge_row(merge: &Merge, viewer: &str, width: usize) -> Row {
+    let end = if width >= 46 { 16 } else { 10 };
+    let when = merge
+        .merged_at
+        .get(5..end)
+        .unwrap_or_default()
+        .replace('T', " ");
+    let mut row = Line::from(format!(" {when}").fg(MUTED));
+    let rollout = deployment_badges(&merge.card);
+    let room = width.saturating_sub(row.width());
+    let badges = rollout.width() + 2;
+    let show_rollout = room >= badges + 23;
+    let title = card_heading(
+        &merge.card,
+        false,
+        if show_rollout { room - badges } else { room },
+        viewer,
+    );
+    row.spans.extend(title.spans);
+    if show_rollout {
+        let gap = width.saturating_sub(row.width() + rollout.width());
         row.push_span(" ".repeat(gap));
         row.spans.extend(rollout.spans);
     }
     row
+}
+
+fn divider(label: &str, counter: &str, width: usize) -> Row {
+    let mut section = Line::from(format!(" {label} ").fg(BLUE).bold());
+    let gap = width.saturating_sub(section.width() + counter.width() + 2);
+    section.push_span("─".repeat(gap).fg(PANEL));
+    section.push_span(format!(" {counter} ").fg(MUTED));
+    section
 }
 
 fn deployment_row(d: &Deployment, width: usize, selected: bool) -> Row {
@@ -266,7 +307,7 @@ impl Board {
                 Filter::Open => "Open PRs",
                 Filter::Mine => "My PRs",
                 Filter::Requested => "Review requested",
-                Filter::Merged => "Recently updated · merged",
+                Filter::Merged => "Recently merged",
             }
         };
         let (index, count, step) = if let Some(cursor) = self.history {
@@ -274,18 +315,31 @@ impl Board {
         } else {
             (self.selected, cards.len(), 2)
         };
-        let mut section = Line::from(format!(" {label} ").fg(BLUE).bold());
         let counter = if count == 0 {
             "0".to_owned()
         } else {
             format!("{}/{}", index + 1, count)
         };
-        let gap = width.saturating_sub(section.width() + counter.len() + 2);
-        section.push_span("─".repeat(gap).fg(PANEL));
-        section.push_span(format!(" {counter} ").fg(MUTED));
-        frame.render_widget(section, row(2));
+        frame.render_widget(divider(label, &counter, width), row(2));
         let show_detail = height >= 12;
-        let capacity = (height - 4 - usize::from(show_detail)) / step;
+        let mut bottom = area.height - 1; // First row reserved for the footer or merges.
+        if !deploy && self.filter == Filter::Open {
+            // Reserve a full open card even in a short split.
+            let recent = data.merged.iter().take(3.min(height.saturating_sub(7)));
+            if recent.len() > 0 {
+                bottom -= 1 + u16::try_from(recent.len()).unwrap_or_default();
+                let hint = if width >= 36 {
+                    "UTC · Tab details"
+                } else {
+                    "Tab"
+                };
+                frame.render_widget(divider("Latest merges", hint, width), row(bottom));
+                for (y, merge) in (bottom + 1..).zip(recent) {
+                    frame.render_widget(merge_row(merge, &data.viewer, width), row(y));
+                }
+            }
+        }
+        let capacity = (usize::from(bottom) - 3 - usize::from(show_detail)) / step;
         let start = index
             .saturating_sub(capacity / 2)
             .min(count.saturating_sub(capacity));
@@ -325,6 +379,7 @@ impl Board {
                         let pr = data
                             .merged
                             .iter()
+                            .map(|m| &m.card)
                             .chain(&data.open)
                             .find(|p| p.sha() == Some(d.commit_oid.as_str()))
                             .map(|p| format!("  #{}", p.number))
@@ -354,7 +409,7 @@ impl Board {
                 })
             };
             if let Some(text) = detail {
-                frame.render_widget(fit(&text, width).fg(MUTED), row(area.height - 2));
+                frame.render_widget(fit(&text, width).fg(MUTED), row(bottom - 1));
             }
         }
         let footer = if let Some(msg) = &self.message {

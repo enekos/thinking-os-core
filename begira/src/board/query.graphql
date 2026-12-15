@@ -1,7 +1,7 @@
-query Board($owner: String!, $name: String!, $endCursor: String, $deploy: Boolean!) {
+query Board($owner: String!, $name: String!, $endCursor: String, $deploy: Boolean!, $mergeCursor: String, $moreMerges: Boolean!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
-    open: pullRequests(states: [OPEN], first: 50, after: $endCursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
+    open: pullRequests(states: [OPEN], first: 50, after: $endCursor, orderBy: {field: UPDATED_AT, direction: DESC}) @skip(if: $moreMerges) {
       totalCount
       pageInfo { hasNextPage endCursor }
       nodes {
@@ -10,13 +10,16 @@ query Board($owner: String!, $name: String!, $endCursor: String, $deploy: Boolea
         reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } }
       }
     }
-    merged: pullRequests(states: [MERGED], first: 10, orderBy: {field: UPDATED_AT, direction: DESC}) {
+    merged: pullRequests(states: [MERGED], first: 15, after: $mergeCursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      # Only the open connection is paginated automatically by gh.
+      pageInfo { more: hasNextPage cursor: endCursor }
       nodes {
+        mergedAt updatedAt
         ...Card
         mergeCommit { ...Build }
       }
     }
-    deployments(first: 40, orderBy: {field: CREATED_AT, direction: DESC}) @include(if: $deploy) {
+    deployments(first: 40, orderBy: {field: CREATED_AT, direction: DESC}) @include(if: $deploy) @skip(if: $moreMerges) {
       nodes { ...Rollout }
     }
   }

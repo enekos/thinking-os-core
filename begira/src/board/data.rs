@@ -191,10 +191,34 @@ struct Open {
     nodes: Vec<Card>,
 }
 
+const MERGE_HISTORY: usize = 10;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Merge {
+    pub merged_at: String,
+    updated_at: String,
+    #[serde(flatten)]
+    pub card: Card,
+}
+
+#[derive(Debug, Deserialize)]
+struct PageInfo {
+    more: bool,
+    cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MergePage {
+    nodes: Vec<Merge>,
+    page_info: PageInfo,
+}
+
 #[derive(Debug, Deserialize)]
 struct Repository {
     open: Open,
-    merged: Nodes<Card>,
+    merged: MergePage,
     deployments: Option<Nodes<Deployment>>,
 }
 
@@ -208,27 +232,103 @@ struct Data {
 pub(super) struct Snapshot {
     pub viewer: String,
     pub open: Vec<Card>,
-    pub merged: Vec<Card>,
+    pub merged: Vec<Merge>,
+    cursor: Option<String>,
     pub deployments: Option<Vec<Deployment>>,
 }
 
-pub(super) fn fetch(repo: &str, deployments: bool) -> Result<Request> {
+impl Snapshot {
+    fn append_merges(&mut self, page: MergePage) -> Result<()> {
+        // GitHub orders this connection by update time. An old PR can move
+        // ahead of a recent merge when someone adds a comment. A merge time
+        // cannot be later than its update time, so the last update on this
+        // page bounds every remaining candidate.
+        let cutoff = page.nodes.last().map(|m| m.updated_at.clone());
+        self.merged.extend(page.nodes);
+        self.merged.sort_by(|a, b| {
+            b.merged_at
+                .cmp(&a.merged_at)
+                .then_with(|| b.card.number.cmp(&a.card.number))
+        });
+        self.merged.dedup_by_key(|m| m.card.number);
+        self.merged.truncate(MERGE_HISTORY);
+        let covered = self.merged.len() == MERGE_HISTORY
+            && self
+                .merged
+                .last()
+                .zip(cutoff.as_ref())
+                .is_some_and(|(m, bound)| &m.merged_at > bound);
+        self.cursor = if page.page_info.more && !covered {
+            let next = page.page_info.cursor.context("Missing merge cursor")?;
+            ensure!(
+                cutoff.is_some() && self.cursor.as_ref() != Some(&next),
+                "Merge pagination stalled"
+            );
+            Some(next)
+        } else {
+            None
+        };
+        Ok(())
+    }
+}
+
+fn request(repo: &str, deployments: bool, cursor: Option<&str>) -> Result<Request> {
     let (owner, name) = repo.split_once('/').context("Expected owner/repo")?;
-    Request::start(
-        Pr::gh()
-            .args(["graphql", "--paginate", "--slurp"])
-            .args(["-f", &format!("query={}", include_str!("query.graphql"))])
-            .args([
-                "-f",
-                &format!("owner={owner}"),
-                "-f",
-                &format!("name={name}"),
-                "-F",
-                &format!("deploy={deployments}"),
-            ]),
-        8 * 1024 * 1024,
-        Duration::from_secs(45),
-    )
+    let mut gh = Pr::gh();
+    gh.args(["graphql", "--paginate", "--slurp"])
+        .args(["-f", &format!("query={}", include_str!("query.graphql"))])
+        .args([
+            "-f",
+            &format!("owner={owner}"),
+            "-f",
+            &format!("name={name}"),
+            "-F",
+            &format!("deploy={deployments}"),
+            "-F",
+            &format!("moreMerges={}", cursor.is_some()),
+        ]);
+    if let Some(after) = cursor {
+        gh.args(["-f", &format!("mergeCursor={after}")]);
+    }
+    Request::start(&mut gh, 8 * 1024 * 1024, Duration::from_secs(45))
+}
+
+#[derive(Debug)]
+pub(super) struct Fetch {
+    request: Request,
+    partial: Option<Snapshot>,
+}
+
+impl Fetch {
+    pub fn start(repo: &str, deployments: bool) -> Result<Self> {
+        Ok(Self {
+            request: request(repo, deployments, None)?,
+            partial: None,
+        })
+    }
+
+    pub fn poll(&mut self, repo: &str, deployments: bool) -> Result<Option<Snapshot>> {
+        let Some(raw) = self.request.poll()? else {
+            return Ok(None);
+        };
+        let snapshot = match self.partial.take() {
+            None => parse(&raw)?,
+            Some(mut data) => {
+                let mut page = pages(&raw)?.pop().context("Missing merge page")?;
+                let merged = page
+                    .pointer_mut("/data/repository/merged")
+                    .context("Missing merge data")?;
+                data.append_merges(serde_json::from_value(merged.take())?)?;
+                data
+            }
+        };
+        if let Some(after) = snapshot.cursor.as_deref() {
+            self.request = request(repo, deployments, Some(after))?;
+            self.partial = Some(snapshot);
+            return Ok(None);
+        }
+        Ok(Some(snapshot))
+    }
 }
 
 pub(super) fn parse(raw: &str) -> Result<Snapshot> {
@@ -253,7 +353,7 @@ pub(super) fn parse(raw: &str) -> Result<Snapshot> {
         }
         first.get_or_insert((
             viewer.login,
-            repository.merged.nodes,
+            repository.merged,
             repository.deployments.map(|d| d.nodes),
         ));
     }
@@ -261,16 +361,56 @@ pub(super) fn parse(raw: &str) -> Result<Snapshot> {
     let (viewer, merged, deployments) = first.context("No repository data")?;
     open.sort_by_key(|p| {
         (
-            !p.requested(&viewer),
             p.author() != viewer,
+            !p.requested(&viewer),
             p.author().ends_with("[bot]"),
             p.is_draft,
         )
     });
-    Ok(Snapshot {
+    let mut snapshot = Snapshot {
         viewer,
         open,
-        merged,
+        merged: Vec::new(),
+        cursor: None,
         deployments,
-    })
+    };
+    snapshot.append_merges(merged)?;
+    Ok(snapshot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::tests::{merge, page};
+    use serde_json::json;
+
+    #[test]
+    fn old_merges_with_recent_comments_can_fill_the_first_page() -> Result<()> {
+        let mut raw = page(0, json!([]));
+        let old: Vec<_> = (1..=15).map(|day| merge(day.into(), day, 28)).collect();
+        raw["data"]["repository"]["merged"] = json!({
+            "nodes":old, "pageInfo":{"more":true,"cursor":"more-merges"}
+        });
+        let mut snapshot = parse(&json!([raw]).to_string())?;
+        assert_eq!(snapshot.cursor.as_deref(), Some("more-merges"));
+        let newer: Vec<_> = (16..=27)
+            .rev()
+            .map(|day| merge(day.into(), day, day))
+            .collect();
+        snapshot.append_merges(serde_json::from_value(json!({
+            "nodes":newer, "pageInfo":{"more":true,"cursor":"older"}
+        }))?)?;
+        assert!(snapshot.cursor.is_none());
+        assert_eq!(snapshot.merged.len(), MERGE_HISTORY);
+        assert_eq!(
+            snapshot
+                .merged
+                .iter()
+                .take(3)
+                .map(|m| m.card.number.get())
+                .collect::<Vec<_>>(),
+            [27, 26, 25]
+        );
+        Ok(())
+    }
 }

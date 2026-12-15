@@ -135,8 +135,11 @@ into `~/.config/rex/init.lua`, set the four repository names and ensure
 Run `rex config check` and `rex config reload`, then use `rex do prs`
 inside Rex or choose **Pull requests and deployments** from the palette.
 
-Each pane lists open PRs with direct review requests first, followed by
-your own PRs and the rest of the team. The colored environment strip shows
+Each pane lists your own open PRs first, followed by direct review requests
+and the rest of the team. **Latest merges** pins the three newest merges in
+the repository below the open list. GitHub's merge time determines their
+order, so a new comment on an older PR won't move it to the top. Press Tab
+to inspect a merge. The colored environment strip shows
 the newest GitHub deployment attempt for each environment in the last
 40 deployments. Each PR row uses the deployment status of its exact head
 commit or, for a merged PR, its merge commit. A release of a later commit
@@ -147,7 +150,7 @@ doesn't prove that GitHub has a deployment record for the PR itself.
 | `j` / `k`, arrows, Page Up / Page Down, `g` / `G` | Navigate |
 | Enter / `c` / `o` | Read the PR, open comments, or open GitHub |
 | `m` / `v` / `t` | My PRs, direct review requests, or all open PRs |
-| Tab | Toggle the ten most recently updated merged PRs |
+| Tab | Toggle the ten most recently merged PRs |
 | `d` | Browse deployment history with environment, status, version, SHA and UTC time |
 | `r` / `?` / `q` | Refresh, help, or return from a view and close the pane |
 
