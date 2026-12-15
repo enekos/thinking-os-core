@@ -1,12 +1,12 @@
 [{"data":{"repository":{"pullRequest":{"reviewThreads":{"totalCount":3,"nodes":[
-  {"path":"src/cache.rs","subjectType":"LINE","diffSide":"RIGHT","line":27,"isResolved":false,"isOutdated":false,"comments":{"totalCount":2,"nodes":[
+  {"id":"thread0","path":"src/cache.rs","subjectType":"LINE","diffSide":"RIGHT","line":27,"isResolved":false,"isOutdated":false,"comments":{"totalCount":2,"nodes":[
     {"author":{"login":"devon"},"body":"Does this keep the last release if verification times out?"},
     {"author":{"login":"mira"},"body":"Yes, it stays active. I'll add a timeout test."}
   ]}},
-  {"path":"tests/cache.rs","subjectType":"LINE","diffSide":"RIGHT","line":46,"isResolved":false,"isOutdated":false,"comments":{"totalCount":1,"nodes":[
+  {"id":"thread1","path":"tests/cache.rs","subjectType":"LINE","diffSide":"RIGHT","line":46,"isResolved":false,"isOutdated":false,"comments":{"totalCount":1,"nodes":[
     {"author":{"login":"coderabbitai"},"body":"**Minor** · Add an assertion for the cached artifact as well as its identifier."}
   ]}},
-  {"path":"src/cache.rs","subjectType":"LINE","diffSide":"LEFT","line":27,"isResolved":true,"isOutdated":false,"comments":{"totalCount":1,"nodes":[
+  {"id":"thread2","path":"src/cache.rs","subjectType":"LINE","diffSide":"LEFT","line":27,"isResolved":true,"isOutdated":false,"comments":{"totalCount":1,"nodes":[
     {"author":{"login":"soren"},"body":"Thanks for replacing the unconditional clear."}
   ]}}
 ]}}}}}]

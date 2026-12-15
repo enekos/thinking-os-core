@@ -23,6 +23,13 @@ enum Change {
         selected: usize,
         confirm: Option<String>,
     },
+    Approval {
+        pr: Pr,
+        commit: String,
+        comment: String,
+        top: usize,
+        from_reviews: Option<usize>,
+    },
     Body {
         draft: String,
         top: usize,
@@ -137,6 +144,33 @@ impl Edit {
             return Ok(false);
         };
         match &self.change {
+            Change::Approval {
+                pr: target,
+                commit,
+                comment,
+                ..
+            } if matches!(self.progress, Progress::Check(_)) => {
+                let latest: Details = serde_json::from_str(&raw)?;
+                ensure!(
+                    target.same_pull(pr) && latest.state == "open" && !latest.merged,
+                    "PR is no longer open"
+                );
+                ensure!(
+                    latest.head.sha.as_ref() == Some(commit),
+                    "New commit. Esc, then r to review the latest changes."
+                );
+                self.progress = Progress::Submit(target.approve(commit, comment)?);
+                Ok(false)
+            }
+            Change::Approval { commit, .. } => {
+                let review: serde_json::Value = serde_json::from_str(&raw)?;
+                ensure!(
+                    review["state"] == "APPROVED"
+                        && review["commit_id"].as_str() == Some(commit.as_str()),
+                    "Approval unconfirmed. Check GitHub before retrying."
+                );
+                Ok(true)
+            }
             Change::Body { draft, .. } if matches!(self.progress, Progress::Check(_)) => {
                 let latest: Details = serde_json::from_str(&raw)?;
                 ensure!(
@@ -244,6 +278,21 @@ impl Edit {
                     _ => {}
                 }
             }
+            Change::Approval {
+                pr: target, top, ..
+            } => match key {
+                KeyCode::Char('n') => return Ok(true),
+                KeyCode::Char('y') if matches!(self.progress, Progress::Ready) => {
+                    ensure!(target.same_pull(pr), "PR changed. Cancel and reopen.");
+                    if demo {
+                        return Ok(true);
+                    }
+                    self.progress = Progress::Check(target.metadata()?);
+                }
+                KeyCode::Char('j') | KeyCode::Down => *top = top.saturating_add(1),
+                KeyCode::Char('k') | KeyCode::Up => *top = top.saturating_sub(1),
+                _ => {}
+            },
             Change::Body { draft, top } => match key {
                 KeyCode::Char('y') => {
                     if demo {
@@ -341,6 +390,52 @@ impl Edit {
                     "↑↓ pick   Tab complete   Enter select   Esc cancel"
                 }
             }
+            Change::Approval {
+                pr,
+                commit,
+                comment,
+                top,
+                ..
+            } => {
+                let short = commit.get(..8).unwrap_or(commit);
+                lines.push(Line::from(vec![
+                    format!("Approve PR #{}?", pr.number).fg(GREEN).bold(),
+                    format!("  {short}").fg(BLUE),
+                ]));
+                lines.push(clean(&details.title).fg(INK).bold().into());
+                lines.push(Line::default());
+                if let Progress::Failed(err) = &self.progress {
+                    let mut error = Page {
+                        width,
+                        ..Page::default()
+                    };
+                    error.wrap(Line::from(clean(err).fg(RED)));
+                    lines.extend(error.rows);
+                    "Esc back"
+                } else {
+                    if comment.trim().is_empty() {
+                        lines.push("No review comment".fg(MUTED).into());
+                    } else {
+                        lines.push("Review comment".fg(BLUE).bold().into());
+                        let mut preview = Page {
+                            width,
+                            ..Page::default()
+                        };
+                        preview.description(comment, &mut self.diagrams);
+                        let visible = usize::from(h.saturating_sub(7)).max(1);
+                        let offset = (*top).min(preview.rows.len().saturating_sub(visible));
+                        lines.extend(preview.rows.into_iter().skip(offset));
+                    }
+                    if demo {
+                        lines.push("Demo · Local only".fg(GOLD).into());
+                    }
+                    if width >= 32 {
+                        "y approve   e comment   Esc back"
+                    } else {
+                        "y approve  e comment  Esc"
+                    }
+                }
+            }
             Change::Body { draft, top } => {
                 if self.diagrams.draw(frame, width, margin) {
                     return;
@@ -375,6 +470,13 @@ impl Edit {
             frame.render_widget(line, row(y));
         }
         let footer = match &self.progress {
+            Progress::Failed(_) if matches!(self.change, Change::Approval { .. }) => hint.fg(RED),
+            Progress::Check(_) if matches!(self.change, Change::Approval { .. }) => {
+                "Checking latest commit…".fg(GOLD)
+            }
+            Progress::Submit(_) if matches!(self.change, Change::Approval { .. }) => {
+                "Approving on GitHub…".fg(GOLD)
+            }
             Progress::Failed(err) => format!("{}  · Esc cancel", clean(err)).fg(RED),
             Progress::Check(_) => "Checking for newer edits…".fg(GOLD),
             Progress::Submit(_) => "Saving on GitHub…".fg(GOLD),
@@ -385,10 +487,65 @@ impl Edit {
 }
 
 impl App {
+    pub(super) fn request_approval(&mut self, from_reviews: Option<usize>) {
+        let (Some(pr), Load::Ready(info)) = (self.prs.get(self.selected), &self.data.details)
+        else {
+            self.notice = Some("PR details required · r retry".into());
+            return;
+        };
+        if info.merged || info.state != "open" {
+            self.notice = Some("Only open PRs can be approved".into());
+            return;
+        }
+        let Some(commit) = info
+            .head
+            .sha
+            .as_ref()
+            .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        else {
+            self.notice = Some("Missing commit · r refresh".into());
+            return;
+        };
+        self.overlay = Overlay::Edit(Box::new(Edit {
+            change: Change::Approval {
+                pr: pr.clone(),
+                commit: commit.clone(),
+                comment: String::new(),
+                top: 0,
+                from_reviews,
+            },
+            progress: Progress::Ready,
+            diagrams: Diagrams::default(),
+        }));
+    }
+
+    pub(super) fn close_edit(&mut self, saved: bool) {
+        let Overlay::Edit(panel) = std::mem::take(&mut self.overlay) else {
+            return;
+        };
+        if let Change::Approval {
+            pr, from_reviews, ..
+        } = panel.change
+        {
+            self.overlay = from_reviews.map_or(Overlay::None, Overlay::Reviews);
+            if saved {
+                let prefix = if self.demo { "Demo · " } else { "" };
+                self.notice = Some(format!("{prefix}Approved #{}", pr.number));
+                self.next_refresh = Instant::now();
+            }
+        } else {
+            self.page.width = 0;
+            self.top = 0;
+            if saved && !self.demo {
+                self.notice = Some("Saved on GitHub".into());
+            }
+        }
+    }
+
     pub(super) fn edit_key(&mut self, key: KeyCode) {
         let (Overlay::Edit(panel), Load::Ready(info), Some(pr)) = (
             &mut self.overlay,
-            &mut self.details,
+            &mut self.data.details,
             self.prs.get(self.selected),
         ) else {
             return;
@@ -399,17 +556,17 @@ impl App {
         {
             return;
         }
-        if key == KeyCode::Char('e') && matches!(panel.change, Change::Body { .. }) && !panel.busy()
+        if key == KeyCode::Char('e')
+            && (matches!(panel.change, Change::Body { .. })
+                || matches!(panel.change, Change::Approval { .. })
+                    && matches!(panel.progress, Progress::Ready))
+            && !panel.busy()
         {
             self.wants_editor = true;
             return;
         }
         match panel.key(key, pr, info, self.demo) {
-            Ok(true) => {
-                self.overlay = Overlay::None;
-                self.page.width = 0;
-                self.top = 0;
-            }
+            Ok(true) => self.close_edit(key == KeyCode::Char('y')),
             Ok(false) => {}
             Err(e) => panel.progress = Progress::Failed(format!("{e:#}")),
         }
@@ -417,13 +574,14 @@ impl App {
 
     pub(super) fn editor(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         self.wants_editor = false;
-        let Load::Ready(info) = &self.details else {
+        let Load::Ready(info) = &self.data.details else {
             return Ok(());
         };
         let original = info.body.as_deref().unwrap_or_default();
         let input = match &self.overlay {
             Overlay::Edit(panel) => match &panel.change {
                 Change::Body { draft, .. } => draft,
+                Change::Approval { comment, .. } => comment,
                 _ => return Ok(()),
             },
             _ => original,
@@ -435,12 +593,28 @@ impl App {
             LeaveAlternateScreen
         )?;
         terminal::disable_raw_mode()?;
-        let edited = edit_file(input);
+        let approval = matches!(&self.overlay, Overlay::Edit(panel) if matches!(panel.change, Change::Approval { .. }));
+        let edited = edit_file(
+            input,
+            if approval {
+                "review.md"
+            } else {
+                "description.md"
+            },
+        );
         terminal::enable_raw_mode()?;
         execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
         terminal.hide_cursor()?;
         terminal.clear()?;
         match edited {
+            Ok(Some(text)) if approval => {
+                if let Overlay::Edit(panel) = &mut self.overlay
+                    && let Change::Approval { comment, top, .. } = &mut panel.change
+                {
+                    *comment = text;
+                    *top = 0;
+                }
+            }
             Ok(Some(body)) if body != original => {
                 self.overlay = Overlay::Edit(Box::new(Edit::draft(body)))
             }
@@ -452,11 +626,11 @@ impl App {
     }
 }
 
-fn edit_file(body: &str) -> Result<Option<String>> {
+fn edit_file(body: &str, name: &str) -> Result<Option<String>> {
     let dir = tempfile::Builder::new()
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir()?;
-    let path = dir.path().join("description.md");
+    let path = dir.path().join(name);
     std::fs::write(&path, body)?;
     for program in ["nvim", "vim", "vi"] {
         let mut editor = Command::new(program);
@@ -488,10 +662,10 @@ fn edit_file(body: &str) -> Result<Option<String>> {
         std::fs::File::open(&path)?
             .take(262145)
             .read_to_string(&mut text)?;
-        ensure!(text.len() <= 262144, "Description exceeds 256 KiB");
+        ensure!(text.len() <= 262144, "Text exceeds 256 KiB");
         return Ok(Some(text));
     }
-    bail!("Install Neovim or Vim to edit descriptions")
+    bail!("Install Neovim or Vim to edit text")
 }
 
 #[cfg(test)]
@@ -509,6 +683,34 @@ mod tests {
         assert_eq!(info.body, original);
         assert!(panel.key(KeyCode::Char('y'), &pr, &mut info, true)?);
         assert_eq!(info.body.as_deref(), Some("New description"));
+        Ok(())
+    }
+
+    #[test]
+    fn new_push_cancels_approval_before_any_write() -> Result<()> {
+        let pr = Pr::parse("acme/harbor#182")?;
+        let mut app = App::new(vec![pr.clone()], true)?;
+        app.request_approval(None);
+        let (Overlay::Edit(panel), Load::Ready(info)) = (&mut app.overlay, &mut app.data.details)
+        else {
+            bail!("missing approval")
+        };
+        let latest = include_str!("../demo.json").replace("abc12345", "11111111");
+        panel.progress = Progress::Check(Request::start(
+            Command::new("printf").args(["%s", &latest]),
+            8192,
+            Duration::from_secs(2),
+        )?);
+        while panel.busy() {
+            let (_, finished) = panel.poll(&pr, info);
+            assert!(!finished);
+            assert!(!matches!(panel.progress, Progress::Submit(_)));
+            std::thread::yield_now();
+        }
+        assert!(
+            matches!(&panel.progress, Progress::Failed(message) if message.contains("New commit"))
+        );
+        assert!(!panel.key(KeyCode::Char('y'), &pr, info, true)?);
         Ok(())
     }
 

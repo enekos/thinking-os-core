@@ -1,5 +1,6 @@
 //! The server process hosting Codex can be shared across panes. Route by the
 //! Rex event's session and block, never by the watcher's process environment.
+mod context;
 mod screen;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -13,11 +14,11 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 
-use crate::github::{Pr, mentions, origin};
+use crate::github::{Pr, mentions};
 use crate::process;
 use screen::Role;
 
-fn cache() -> Result<PathBuf> {
+pub(crate) fn cache() -> Result<PathBuf> {
     let dir =
         PathBuf::from(std::env::var_os("HOME").context("Missing HOME")?).join(".cache/begira");
     fs::DirBuilder::new()
@@ -102,21 +103,33 @@ struct Screen {
 #[derive(Debug, Default)]
 struct Turn {
     seen: HashSet<(Role, Pr)>,
-    origin: std::cell::OnceCell<Option<String>>,
+    context: context::Context,
 }
 
 impl Turn {
     fn fresh(&mut self, text: &str, cwd: &Path, baseline: bool) -> Vec<Pr> {
+        self.detect(text, cwd, baseline, Pr::exists)
+    }
+
+    fn detect(
+        &mut self,
+        text: &str,
+        cwd: &Path,
+        baseline: bool,
+        exists: impl Fn(&Pr) -> bool,
+    ) -> Vec<Pr> {
         let mut incoming = Vec::<Pr>::new();
-        for (role, msg) in screen::messages(text) {
-            for mention in mentions(&msg, || self.origin.get_or_init(|| origin(cwd)).clone()) {
+        let submitted = screen::submitted(text);
+        self.context.observe(&submitted, cwd);
+        for (role, msg) in screen::messages(&submitted) {
+            for mention in mentions(&msg, |number| self.context.resolve(number)) {
                 if self.seen.len() >= 128 || incoming.len() >= 16 {
                     return incoming;
                 }
                 if self.seen.insert((role, mention.pr.clone())) && !baseline {
                     if let Some(old) = incoming.iter_mut().find(|p| p.same_pull(&mention.pr)) {
                         old.review_id = old.review_id.or(mention.pr.review_id);
-                    } else if !mention.ambiguous || mention.pr.exists() {
+                    } else if !mention.ambiguous || exists(&mention.pr) {
                         incoming.push(mention.pr);
                     }
                 }
@@ -182,20 +195,19 @@ fn follow(reader: impl BufRead) -> Result<()> {
         let Ok(frame) = serde_json::from_str::<Screen>(&line) else {
             continue;
         };
-        if frame.first {
-            turns.remove(&frame.block);
-        }
         if turns.len() >= 128 && !turns.contains_key(&frame.block) {
-            // Drop old records if the listener missed close events.
+            // Bound context retained for closed panes.
             turns.clear();
         }
-        let prs = turns.entry(frame.block.clone()).or_default().fresh(
-            &frame.content,
-            &frame.cwd,
-            frame.baseline,
-        );
+        let turn = turns.entry(frame.block.clone()).or_default();
+        if frame.first {
+            turn.seen.clear();
+        }
+        let prs = turn.fresh(&frame.content, &frame.cwd, frame.baseline);
         if frame.ended {
-            turns.remove(&frame.block);
+            // Keep numbered links for follow-ups after the URL scrolls away.
+            turn.context.finish();
+            turn.seen.clear();
         }
         if !prs.is_empty()
             && let Err(e) = display(&frame, &prs)
@@ -268,6 +280,114 @@ mod tests {
             ["o/r#43"]
         );
     }
+    #[test]
+    fn verify_inferred_pr_and_retry_with_more_specific_evidence() -> Result<()> {
+        let cwd = tempfile::tempdir()?;
+        for args in [
+            vec!["init", "-q"],
+            vec![
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/acme/notes.git",
+            ],
+        ] {
+            assert!(
+                Command::new("git")
+                    .current_dir(cwd.path())
+                    .args(args)
+                    .status()?
+                    .success()
+            );
+        }
+        let mut turn = Turn::default();
+        let initial = "› Investigate PR #42\n› draft";
+        let missing = turn.detect(initial, cwd.path(), false, |pr| {
+            assert_eq!(pr.repo, "acme/notes");
+            false
+        });
+        assert!(missing.is_empty());
+        let reply =
+            "› Investigate PR #42\n• Ran gh pr view 42 --repo Acme/Service\n  └ PR #98\n› draft";
+        let found = turn.detect(reply, cwd.path(), false, |pr| pr.repo == "acme/service");
+        assert_eq!(found, [Pr::parse("acme/service#42")?]);
+        Ok(())
+    }
+
+    #[test]
+    fn repository_hints_stay_in_their_pane_and_out_of_drafts() -> Result<()> {
+        let mut turn = Turn::default();
+        let cwd = Path::new("/");
+        let tool = "❯ Check the build\n⏺ Bash(gh pr view 36 -R acme/service)\n   ⎿ PR #36\n❯ draft";
+        assert!(turn.detect(tool, cwd, false, |_| true).is_empty());
+        let next = "⏺ Follow up on PR 36\n❯ draft gh pr view 36 -R other/repo";
+        assert_eq!(
+            turn.detect(next, cwd, false, |_| true),
+            [Pr::parse("acme/service#36")?]
+        );
+        assert!(
+            Turn::default()
+                .detect(next, cwd, false, |_| true)
+                .is_empty()
+        );
+        let earlier = "› other\n• Ran gh pr create\n  └ https://github.com/o/api/pull/42\n› check PR 42\n› draft";
+        assert_eq!(
+            turn.detect(earlier, cwd, false, |_| true),
+            [Pr::parse("o/api#42")?]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn follow_up_after_a_link_scrolls_away_uses_same_pane_only() -> Result<()> {
+        let mut turn = Turn::default();
+        let cwd = Path::new("/");
+        let _initial = turn.detect(
+            "› review https://github.com/acme/service/pull/42\n› draft",
+            cwd,
+            false,
+            |_| true,
+        );
+        turn.context.finish();
+        turn.seen.clear();
+        let text = "› please check PR 42 again\n› draft";
+        assert_eq!(
+            turn.detect(text, cwd, false, |_| true),
+            [Pr::parse("acme/service#42")?]
+        );
+        let changed = tempfile::tempdir()?;
+        assert!(
+            turn.detect(text, changed.path(), false, |_| true)
+                .is_empty()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn git_working_directory_can_differ_from_agent_cwd() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let checkout = folder.path().join("another checkout");
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .arg(&checkout)
+                .status()?
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .current_dir(&checkout)
+                .args(["remote", "add", "origin", "git@github.com:acme/service.git"])
+                .status()?
+                .success()
+        );
+        let text =
+            "› Check the build\n• Ran git -C 'another checkout' status\n• Updated PR #77\n› draft";
+        let found = Turn::default().detect(text, folder.path(), false, |_| true);
+        assert_eq!(found, [Pr::parse("acme/service#77")?]);
+        Ok(())
+    }
+
     #[test]
     fn rejects_path_components_and_ambiguous_pane_ids() {
         for s in ["block:../../tmp", "block:1234", "", "focused"] {

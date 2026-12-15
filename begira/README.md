@@ -25,8 +25,8 @@ a terminal pane to use keyboard and mouse controls.
 
 For real PRs, Begira reads
 GitHub metadata, reviews, CI and patch data independently through your
-`gh` account. Opening a PR never changes it. Adding a label or publishing an
-edited description requires write access and explicit confirmation.
+`gh` account. Opening a PR never changes it. Begira asks for confirmation
+before publishing approvals, labels or description changes.
 
 | Key | Action |
 | --- | --- |
@@ -39,6 +39,7 @@ edited description requires write access and explicit confirmation.
 | `f` | Pick a file with arrows or `j` / `k`, then Enter |
 | `n` / `p` | Next or previous file |
 | `c` | List PR reviews and inline threads, unresolved first. Press Enter to open one |
+| `a` | Approve the PR from the reader or the `c` comments panel |
 | `u` / `U` | Jump to the next or previous unresolved thread |
 | `i` | Inspect CI checks on the latest commit |
 | `l` | Search repository labels and add one |
@@ -87,14 +88,29 @@ The CI indicator combines check runs and commit statuses. It shows the number
 of failures when a check fails, progress while checks run, or the number
 that passed on success. Narrow panes show a shorter status. **No runs** means
 GitHub has reported no checks on the latest commit. **Unavailable** means the
-query failed. Press `i` for individual results, with failures first. Open PRs
-with pending checks or no runs refresh CI every minute. Press `r` to reload
-everything.
+query failed. Press `i` for individual results, with failures first.
+
+Each live reader refreshes its current PR every 60 seconds, even in an
+unfocused pane or after CI finishes. The title, description, labels, diff,
+inline threads, PR reviews and checks stay visible during the refresh.
+Begira keeps the last successful data for any failed request and warns
+when cached data is on screen. Updates wait while you edit the description
+or add a label. Press `r` for a manual reload. The demo stays offline.
 
 Begira reads up to 100 comments per thread and flags any remaining replies.
 GitHub responses are limited to 2 MiB of metadata, 8 MiB each for review bodies,
 threads, checks and patch data, and 40,000 rows before the diff is cut off. If GitHub
 refuses a large diff, the review threads are still available.
+
+## Approve a PR
+
+Press `a` from the reader or comments list, check the PR and commit, then
+press `y` to approve. To include a review comment, press `e` before confirming,
+write it in Neovim, save with `:wq` and review the preview. Esc cancels and
+returns to the same selection. Begira verifies the PR is still open and
+its head is unchanged, and submits the review for that commit. If a new
+commit arrives, press Esc and `r` to review the update. Approval leaves
+individual threads unchanged.
 
 ## Edit a PR
 
@@ -109,6 +125,41 @@ refuses a large diff, the review threads are still available.
 
 New mentions wait while a label or description edit is open, so the target PR
 stays fixed. To practice without changing GitHub, run `begira demo`.
+
+## Repository dashboard
+
+Run `begira board owner/repo` for one live pane. To open a grid of four
+repositories in a new Rex tab, copy the action from [rex-board.lua](rex-board.lua)
+into `~/.config/rex/init.lua`, set the four repository names and ensure
+`begira` is on the terminal's PATH. An absolute binary path also works.
+Run `rex config check` and `rex config reload`, then use `rex do prs`
+inside Rex or choose **Pull requests and deployments** from the palette.
+
+Each pane lists your own open PRs first, followed by direct review requests
+and the rest of the team. **Latest merges** pins the three newest merges in
+the repository below the open list. GitHub's merge time determines their
+order, so a new comment on an older PR won't move it to the top. Press Tab
+to inspect a merge. The colored environment strip shows
+the newest GitHub deployment attempt for each environment in the last
+40 deployments. Each PR row uses the deployment status of its exact head
+commit or, for a merged PR, its merge commit. A release of a later commit
+doesn't prove that GitHub has a deployment record for the PR itself.
+
+| Key | Action |
+| --- | --- |
+| `j` / `k`, arrows, Page Up / Page Down, `g` / `G` | Navigate |
+| Enter / `c` / `o` | Read the PR, open comments, or open GitHub |
+| `m` / `v` / `t` | My PRs, direct review requests, or all open PRs |
+| Tab | Toggle the ten most recently merged PRs |
+| `d` | Browse deployment history with environment, status, version, SHA and UTC time |
+| `r` / `?` / `q` | Refresh, help, or return from a view and close the pane |
+
+The board counts unresolved and resolved inline threads. A `+` marks a
+lower bound when a PR has over 100 threads. Press `c` for the paginated
+review list. A green check means success, a red cross means failure, and a
+dash means no status was reported. Each board refreshes every minute and
+listens for local push notifications. The last successful list stays on
+screen during a refresh.
 
 ## Automatic Rex panes
 
@@ -129,7 +180,12 @@ A link in a reply works too, including a terminal hyperlink with a short
 caption. Begira also understands `owner/repo#42`, `PR #42 in owner/repo`,
 and, inside a checkout with a github.com origin, `PR 42`, `pull request #42`
 and `#42`. It checks ambiguous issue numbers against the pulls endpoint before
-opening a pane. Use the full link when the agent runs in your home directory.
+opening a pane. For unqualified numbers like `PR #42`, the listener looks
+for the matching link in that pane, then a repository flag such as
+`gh pr view 42 -R owner/repo`, a `cd` or `git -C` checkout, and finally the
+agent's working directory. It verifies the inferred PR with GitHub before
+opening it. If that fails, a later repo hint can resolve the same number.
+Use the full URL to disambiguate repositories that share a PR number.
 
 The first mention splits the reporting pane on the right at 42% and leaves
 focus in the conversation. Later mentions update that same reader. Each
@@ -141,6 +197,29 @@ current PR title (up to 128 characters). Moving focus away or closing the
 pane restores the previous label. A manual rename while reviewing takes
 precedence. This also works for a standalone Begira pane in Rex while
 the listener is running.
+
+### Immediate updates after agent pushes
+
+To refresh readers when a Claude Code or Codex shell command pushes a
+branch, install the optional agent hooks from the repository root. This
+requires Python 3 for setup and the binary at `~/.local/bin/begira`.
+
+```sh
+./begira/install-agent-hooks.py enable
+```
+
+The installer backs up each changed file and adds an asynchronous
+`PostToolUse` handler to Claude Code's `settings.json` and Codex's
+`hooks.json`. Use `--agent claude` or `--agent codex` to configure just one.
+Review and trust the new Begira hook in Codex with `/hooks`. Start a new
+agent session if the current one hasn't picked up the change. Remove the
+entries with `./begira/install-agent-hooks.py disable`.
+
+The hook sends local refresh requests for `git push` and GitHub CLI PR
+changes that report a PR URL. A push targets readers of the affected head
+repository and branch, including forks. If Git omits the destination,
+all live readers refresh. It leaves the selected PR and pane focus alone.
+The one-minute refresh works independently of these hooks and Rex.
 
 ### What the listener sees
 
@@ -157,8 +236,9 @@ away between samples, custom prompt markers or disabled program status
 reports can prevent detection. Run `begira <URL>` to open a PR directly.
 
 Screen content is parsed in memory. The listener keeps a lock and local
-Unix sockets in `~/.cache/begira`. Only repository names and PR numbers
-are sent to the reader. No prompts, transcripts or patches are written
+Unix sockets in `~/.cache/begira`. Only GitHub PR links and refresh targets
+(repository, branch or PR number) are sent to readers. The hook parses tool
+data in memory. No prompts, transcripts or patches are written
 to the wiki or to a Begira log.
 
 ### Manage the macOS listener

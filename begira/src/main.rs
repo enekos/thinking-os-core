@@ -1,4 +1,6 @@
+mod board;
 mod github;
+mod hook;
 mod mermaid;
 mod page;
 mod process;
@@ -13,10 +15,12 @@ const HELP: &str = "begira · GitHub PR reader
 
   begira <URL | owner/repo#number | number> ...
   begira demo       Open the offline example or print it when redirected
+  begira board <owner/repo>   Review and deployment dashboard
   begira watch      Follow Claude Code and Codex in local Rex sessions
+  begira hook       Handle a PostToolUse event from Claude Code or Codex on stdin
 
   d diff    m diagrams    f files    c reviews    u/U unresolved    i CI
-  o browser   l label   e edit     r refresh    [/] PRs    ? help    q quit";
+  a approve   o browser   l label   e edit   r refresh   [/] PRs   ? help   q quit";
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).take(34).collect();
@@ -37,7 +41,16 @@ fn main() -> Result<()> {
             return Ok(());
         }
         mermaid::WORKER => return mermaid::worker(),
+        "board" => {
+            ensure!(args.len() == 1, "Usage: begira board <owner/repo>");
+            return board::run(args.next().unwrap_or_default());
+        }
         "watch" => return rex::watch(),
+        "hook" => {
+            // Background notifications must never block the agent's tool.
+            drop(hook::run());
+            return Ok(());
+        }
         "demo" => {
             demo = true;
             vec![Pr::parse("acme/harbor#182")?]

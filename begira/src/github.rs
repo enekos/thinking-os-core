@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use crate::process::{self, Request};
 
-const REPO: &str = r"[a-z0-9][a-z0-9-]{0,38}/[a-z0-9_.-]{1,100}";
+pub(crate) const REPO: &str = r"[a-z0-9][a-z0-9-]{0,38}/[a-z0-9_.-]{1,100}";
 const MAX_MENTIONS: usize = 16;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -72,11 +72,14 @@ static REFERENCES: LazyLock<Regex> = LazyLock::new(|| {
     .expect("literal regex")
 });
 
-fn valid_repo(s: &str) -> bool {
-    !matches!(s.split_once('/'), Some((_, "." | "..")))
+pub(crate) fn valid_repo(s: &str) -> bool {
+    !matches!(s.split_once('/'), Some((_, "" | "." | "..")))
 }
 
-pub(crate) fn mentions(text: &str, local: impl Fn() -> Option<String>) -> Vec<Mention> {
+pub(crate) fn mentions(
+    text: &str,
+    mut local: impl FnMut(NonZeroU64) -> Option<String>,
+) -> Vec<Mention> {
     let mut found = Vec::<Mention>::new();
 
     // A cross-repository Markdown link can include a local-looking "#42"
@@ -105,7 +108,7 @@ pub(crate) fn mentions(text: &str, local: impl Fn() -> Option<String>) -> Vec<Me
             {
                 continue;
             }
-            None => match local() {
+            None => match local(number) {
                 Some(repo) => repo,
                 None => continue,
             },
@@ -116,7 +119,9 @@ pub(crate) fn mentions(text: &str, local: impl Fn() -> Option<String>) -> Vec<Me
             number,
             review_id,
         };
-        let ambiguous = caps.name("url").is_none() && caps.name("pr").is_none();
+        // Even "PR 42" needs checking when we inferred the repository.
+        let ambiguous =
+            explicit.is_none() || caps.name("url").is_none() && caps.name("pr").is_none();
         if let Some(old) = found.iter_mut().find(|old| old.pr.same_pull(&pr)) {
             old.pr.review_id = old.pr.review_id.or(review_id);
             old.ambiguous &= ambiguous;
@@ -138,7 +143,7 @@ impl Pr {
         } else {
             input.to_owned()
         };
-        let mut refs = mentions(&text, || origin(&cwd));
+        let mut refs = mentions(&text, |_| origin(&cwd));
         anyhow::ensure!(
             refs.len() == 1,
             "Use a GitHub PR URL, owner/repo#123 or a number inside a GitHub checkout"
@@ -171,7 +176,7 @@ impl Pr {
         )
     }
 
-    fn gh() -> Command {
+    pub(crate) fn gh() -> Command {
         let mut gh = Command::new("gh");
         gh.env("GH_PROMPT_DISABLED", "1")
             .env("GH_PAGER", "cat")
@@ -254,7 +259,7 @@ fn send(mut gh: Command, method: &str, payload: Value) -> Result<Request> {
     )
 }
 
-fn pages(raw: &str) -> Result<Vec<Value>> {
+pub(crate) fn pages(raw: &str) -> Result<Vec<Value>> {
     let pages: Vec<Value> = serde_json::from_str(raw)?;
     anyhow::ensure!(!pages.is_empty(), "GitHub returned no pages");
     for page in &pages {
@@ -295,7 +300,14 @@ pub(crate) struct Label {
 }
 
 #[derive(Debug, Deserialize)]
+pub(crate) struct Repository {
+    pub(crate) full_name: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub(crate) struct Branch {
+    pub(crate) sha: Option<String>,
+    pub(crate) repo: Option<Repository>,
     #[serde(rename = "ref")]
     pub(crate) name: String,
 }
@@ -308,7 +320,7 @@ mod tests {
     fn recognizes_links_in_prose_and_coalesces_markdown() {
         let refs = mentions(
             "See [Acme/Kit#12](https://github.com/acme/kit/pull/12/files#diff-aa), github.com/o/.dot/pull/3?x=1 and y/r#45.",
-            || None,
+            |_| None,
         );
         assert_eq!(
             refs.iter()
@@ -327,7 +339,7 @@ mod tests {
 
     #[test]
     fn link_destination_wins_over_the_label_in_a_different_repo() {
-        let refs = mentions("[PR #18](https://github.com/x/y/pull/18)", || {
+        let refs = mentions("[PR #18](https://github.com/x/y/pull/18)", |_| {
             Some("o/r".to_string())
         });
         assert_eq!(refs.len(), 1);
@@ -338,13 +350,16 @@ mod tests {
     fn resolves_numbered_prs_from_prose_or_the_checkout() {
         let refs = mentions(
             "PR: #3 in Org/Core, org/cli PR 48 and pull request #7",
-            || Some("default/repo".to_owned()),
+            |_| Some("default/repo".to_owned()),
         );
         assert_eq!(
             refs.iter().map(|m| m.pr.to_string()).collect::<Vec<_>>(),
             ["org/core#3", "org/cli#48", "default/repo#7"]
         );
-        assert!(refs.iter().all(|m| !m.ambiguous));
+        assert_eq!(
+            refs.iter().map(|m| m.ambiguous).collect::<Vec<_>>(),
+            [false, false, true]
+        );
     }
 
     #[test]
@@ -360,7 +375,7 @@ mod tests {
             "https://github.com/a/b/pull/0",
             "PR #41",
         ] {
-            assert!(mentions(s, || None).is_empty(), "{s}");
+            assert!(mentions(s, |_| None).is_empty(), "{s}");
         }
     }
 }

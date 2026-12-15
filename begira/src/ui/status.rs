@@ -51,9 +51,9 @@ fn ci_label(checks: &Load<Vec<Check>>, width: u16) -> Span<'static> {
 impl App {
     pub(super) fn status(&self, width: u16) -> Line<'static> {
         let mut line = Line::default().bg(PANEL);
-        let ci = ci_label(&self.checks, width);
-        let count = self.bodies.items().len();
-        let body_label = match &self.bodies {
+        let ci = ci_label(&self.data.checks, width);
+        let count = self.data.bodies.items().len();
+        let body_label = match &self.data.bodies {
             Load::Loading(_) => "PR reviews …".fg(MUTED),
             Load::Error(_) => "PR reviews unavailable".fg(RED),
             Load::Ready(_) => match count {
@@ -62,7 +62,7 @@ impl App {
                 _ => format!("{count} PR reviews").fg(BLUE),
             },
         };
-        let (reviews, extra) = match &self.reviews {
+        let (reviews, extra) = match &self.data.reviews {
             Load::Loading(_) => ("Reviews …".fg(MUTED), String::new()),
             Load::Error(_) => ("Reviews unavailable".fg(RED), String::new()),
             Load::Ready(threads) if threads.is_empty() => (body_label.clone(), String::new()),
@@ -85,7 +85,7 @@ impl App {
         let width = usize::from(width);
         if ci.width() + reviews.width() + 3 > width {
             line.push_span(ci);
-            if let Load::Ready(threads) = &self.reviews {
+            if let Load::Ready(threads) = &self.data.reviews {
                 let open = threads.iter().filter(|t| !t.is_resolved).count();
                 line.push_span(format!("  {open} open").fg(if open > 0 { GOLD } else { GREEN }));
             }
@@ -97,8 +97,8 @@ impl App {
         if line.width() + extra.chars().count() <= width {
             line.push_span(extra.fg(MUTED));
         }
-        if !self.reviews.items().is_empty()
-            && (count > 0 || matches!(self.bodies, Load::Error(_)))
+        if !self.data.reviews.items().is_empty()
+            && (count > 0 || matches!(self.data.bodies, Load::Error(_)))
             && line.width() + body_label.width() + 3 <= width
         {
             line.push_span("   ");
@@ -113,10 +113,10 @@ impl App {
     }
 
     pub(super) fn review_order(&self) -> Vec<ReviewTarget> {
-        let threads = self.reviews.items();
+        let threads = self.data.reviews.items();
         let mut order = (0..threads.len())
             .map(ReviewTarget::Thread)
-            .chain((0..self.bodies.items().len()).map(ReviewTarget::Body))
+            .chain((0..self.data.bodies.items().len()).map(ReviewTarget::Body))
             .collect::<Vec<_>>();
         order.sort_by_key(|target| match *target {
             ReviewTarget::Body(i) => (1, false, i),
@@ -136,6 +136,7 @@ impl App {
         let expand = match target {
             ReviewTarget::Body(_) => Some(target),
             ReviewTarget::Thread(i) => self
+                .data
                 .reviews
                 .items()
                 .get(i)
@@ -156,7 +157,7 @@ impl App {
     }
 
     pub(super) fn next_unresolved(&mut self, back: bool) {
-        let Load::Ready(threads) = &self.reviews else {
+        let Load::Ready(threads) = &self.data.reviews else {
             self.overlay = Overlay::Reviews(0);
             return;
         };
@@ -199,7 +200,7 @@ impl App {
             let mut header = Line::from(if selected == n { "› " } else { "  " });
             let preview = match target {
                 ReviewTarget::Body(i) => {
-                    let Some(review) = self.bodies.items().get(i) else {
+                    let Some(review) = self.data.bodies.items().get(i) else {
                         continue;
                     };
                     header.push_span("◆ PR review ".fg(BLUE));
@@ -214,7 +215,7 @@ impl App {
                         .unwrap_or_default()
                 }
                 ReviewTarget::Thread(i) => {
-                    let Some(t) = self.reviews.items().get(i) else {
+                    let Some(t) = self.data.reviews.items().get(i) else {
                         continue;
                     };
                     header.push_span(if t.is_resolved {
@@ -245,12 +246,12 @@ impl App {
             }
         }
         if lines.is_empty() {
-            match &self.reviews {
+            match &self.data.reviews {
                 Load::Error(e) => lines.push(clean(e).fg(RED).into()),
                 Load::Loading(_) => lines.push("Loading inline threads…".fg(MUTED).into()),
                 _ => {}
             }
-            match &self.bodies {
+            match &self.data.bodies {
                 Load::Error(e) => lines.push(clean(e).fg(RED).into()),
                 Load::Loading(_) => lines.push("Loading PR reviews…".fg(MUTED).into()),
                 _ => {}
@@ -281,7 +282,7 @@ impl App {
         if review {
             lines = self.review_lines(offset, slots, selected);
         } else {
-            match &self.checks {
+            match &self.data.checks {
                 Load::Loading(_) => lines.push("Loading checks…".fg(MUTED).into()),
                 Load::Error(e) => lines.push(clean(e).fg(RED).into()),
                 Load::Ready(list) if list.is_empty() => {
@@ -303,11 +304,13 @@ impl App {
             frame.render_widget(line, row(y));
         }
         let hint = if review {
-            match (&self.reviews, &self.bodies) {
+            match (&self.data.reviews, &self.data.bodies) {
                 (Load::Error(_), Load::Error(_)) => "Reviews unavailable · r retry".fg(RED),
                 (Load::Error(_), _) => "Inline threads unavailable · r retry".fg(RED),
                 (_, Load::Error(_)) => "PR reviews unavailable · r retry".fg(RED),
-                _ => "↑↓ select   Enter open   Esc back".fg(MUTED),
+                _ if width >= 45 => "↑↓ select   Enter open   a approve   Esc back".fg(MUTED),
+                _ if width >= 32 => "Enter open  a approve  Esc back".fg(MUTED),
+                _ => "a approve  Esc back".fg(MUTED),
             }
         } else {
             "↑↓ checks   Esc back".fg(MUTED)

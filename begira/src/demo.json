@@ -1,7 +1,7 @@
 {
   "title": "Keep the last successful build in the release cache",
   "state":"open", "user":{"login":"mira"},
-  "base":{"ref":"main"}, "head":{"ref":"fix/cache-cleanup"},
+  "base":{"ref":"main"}, "head":{"ref":"fix/cache-cleanup","sha":"abc1234567890123456789012345678901234567"},
   "labels":[{"name":"bug","color":"ff808b"},{"name":"runtime","color":"85c4ff"},{"name":"ready for review","color":"61dfab"}],
   "body":"## Summary\nA failed build used to evict the last good release. Keep it until the replacement passes **all checks**.\n\n```mermaid\nflowchart LR\n    V{Verified?} -->|yes| P[Publish]\n    V -->|no| K[Keep last]\n```\n\n## Verification\n- [x] Recovery after a failed build\n- [x] Clean rebuild with `--no-cache`",
   "additions":5,"deletions":1,"changed_files":2
