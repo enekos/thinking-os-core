@@ -126,6 +126,38 @@ individual threads unchanged.
 New mentions wait while a label or description edit is open, so the target PR
 stays fixed. To practice without changing GitHub, run `begira demo`.
 
+## Repository dashboard
+
+Run `begira board owner/repo` for one live pane. To open a grid of four
+repositories in a new Rex tab, copy the action from [rex-board.lua](rex-board.lua)
+into `~/.config/rex/init.lua`, set the four repository names and ensure
+`begira` is on the terminal's PATH. An absolute binary path also works.
+Run `rex config check` and `rex config reload`, then use `rex do prs`
+inside Rex or choose **Pull requests and deployments** from the palette.
+
+Each pane lists open PRs with direct review requests first, followed by
+your own PRs and the rest of the team. The colored environment strip shows
+the newest GitHub deployment attempt for each environment in the last
+40 deployments. Each PR row uses the deployment status of its exact head
+commit or, for a merged PR, its merge commit. A release of a later commit
+doesn't prove that GitHub has a deployment record for the PR itself.
+
+| Key | Action |
+| --- | --- |
+| `j` / `k`, arrows, Page Up / Page Down, `g` / `G` | Navigate |
+| Enter / `c` / `o` | Read the PR, open comments, or open GitHub |
+| `m` / `v` / `t` | My PRs, direct review requests, or all open PRs |
+| Tab | Toggle the ten most recently updated merged PRs |
+| `d` | Browse deployment history with environment, status, version, SHA and UTC time |
+| `r` / `?` / `q` | Refresh, help, or return from a view and close the pane |
+
+The board counts unresolved and resolved inline threads. A `+` marks a
+lower bound when a PR has over 100 threads. Press `c` for the paginated
+review list. A green check means success, a red cross means failure, and a
+dash means no status was reported. Each board refreshes every minute and
+listens for local push notifications. The last successful list stays on
+screen during a refresh.
+
 ## Automatic Rex panes
 
 On macOS, with Rex and `gh` on your path, run this from the repository root.

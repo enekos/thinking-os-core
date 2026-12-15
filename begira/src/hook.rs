@@ -166,6 +166,19 @@ impl Listener {
     }
 
     pub(crate) fn pending(&self, pr: &Pr, details: &Load<Details>) -> bool {
+        self.receive_matching(|update| update.matches(pr, details))
+    }
+
+    pub(crate) fn pending_repo(&self, repo: &str) -> bool {
+        self.receive_matching(|update| {
+            update
+                .repo
+                .as_ref()
+                .is_none_or(|name| name.eq_ignore_ascii_case(repo))
+        })
+    }
+
+    fn receive_matching(&self, matches: impl Fn(&Update) -> bool) -> bool {
         let mut buf = [0; 4096];
         let mut notify = false;
         for _ in 0..32 {
@@ -175,7 +188,7 @@ impl Listener {
             if let Some(data) = buf.get(..size)
                 && let Ok(update) = serde_json::from_slice::<Update>(data)
             {
-                notify |= update.matches(pr, details);
+                notify |= matches(&update);
             }
         }
         notify

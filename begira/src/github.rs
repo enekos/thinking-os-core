@@ -176,7 +176,7 @@ impl Pr {
         )
     }
 
-    fn gh() -> Command {
+    pub(crate) fn gh() -> Command {
         let mut gh = Command::new("gh");
         gh.env("GH_PROMPT_DISABLED", "1")
             .env("GH_PAGER", "cat")
@@ -259,7 +259,7 @@ fn send(mut gh: Command, method: &str, payload: Value) -> Result<Request> {
     )
 }
 
-fn pages(raw: &str) -> Result<Vec<Value>> {
+pub(crate) fn pages(raw: &str) -> Result<Vec<Value>> {
     let pages: Vec<Value> = serde_json::from_str(raw)?;
     anyhow::ensure!(!pages.is_empty(), "GitHub returned no pages");
     for page in &pages {

@@ -26,6 +26,7 @@ use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::github::{Details, Pr};
+use crate::hook::Listener;
 use crate::page::{BG, BLUE, Diagrams, GREEN, INK, MUTED, PANEL, Page, RED, ReviewTarget, Reviews};
 use crate::process::Request;
 use crate::rex::Inbox;
@@ -652,12 +653,12 @@ impl App {
             .map_or_else(|| "Begira".into(), ToString::to_string)
     }
 
-    fn run(&mut self, terminal: &mut DefaultTerminal, inbox: Option<Inbox>) -> Result<()> {
-        let pushes = if self.demo {
-            None
-        } else {
-            crate::hook::Listener::bind().ok()
-        };
+    fn run(
+        &mut self,
+        terminal: &mut DefaultTerminal,
+        inbox: Option<Inbox>,
+        pushes: Option<&Listener>,
+    ) -> Result<()> {
         let mut dirty = true;
         let mut previous = String::new();
         loop {
@@ -671,7 +672,7 @@ impl App {
             {
                 dirty |= self.receive(socket.receive()?)?;
             }
-            if let Some(listener) = &pushes
+            if let Some(listener) = pushes
                 && let Some(pr) = self.prs.get(self.selected)
                 && listener.pending(pr, &self.data.details)
             {
@@ -737,12 +738,28 @@ impl Drop for Mouse {
     }
 }
 
+pub(crate) fn inspect(
+    terminal: &mut DefaultTerminal,
+    pr: Pr,
+    comments: bool,
+    pushes: Option<&Listener>,
+) -> Result<()> {
+    let mut app = App::new(vec![pr], false)?;
+    if comments {
+        app.overlay = Overlay::Reviews(0);
+    }
+    execute!(io::stdout(), EnableMouseCapture)?;
+    let _mouse = Mouse;
+    app.run(terminal, None, pushes)
+}
+
 pub(crate) fn run(prs: Vec<Pr>, inbox: Option<Inbox>, demo: bool) -> Result<()> {
     let mut app = App::new(prs, demo)?;
     ratatui::run(|terminal| {
         execute!(io::stdout(), EnableMouseCapture)?;
         let _mouse = Mouse;
-        app.run(terminal, inbox)
+        let pushes = if demo { None } else { Listener::bind().ok() };
+        app.run(terminal, inbox, pushes.as_ref())
     })
 }
 

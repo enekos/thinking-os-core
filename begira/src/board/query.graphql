@@ -1,0 +1,43 @@
+query Board($owner: String!, $name: String!, $endCursor: String, $deploy: Boolean!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    open: pullRequests(states: [OPEN], first: 50, after: $endCursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      totalCount
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        ...Card
+        commits(last: 1) { nodes { commit { ...Build } } }
+        reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } }
+      }
+    }
+    merged: pullRequests(states: [MERGED], first: 10, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        ...Card
+        mergeCommit { ...Build }
+      }
+    }
+    deployments(first: 40, orderBy: {field: CREATED_AT, direction: DESC}) @include(if: $deploy) {
+      nodes { ...Rollout }
+    }
+  }
+}
+
+fragment Card on PullRequest {
+  number title isDraft reviewDecision headRefName
+  author { login }
+  latestReviews(first: 30) { nodes { state } }
+  reviewThreads(first: 100) { totalCount nodes { isResolved } }
+}
+
+fragment Build on Commit {
+  oid
+  statusCheckRollup { state }
+  deployments(first: 12, orderBy: {field: CREATED_AT, direction: DESC}) @include(if: $deploy) {
+    nodes { ...Rollout }
+  }
+}
+
+fragment Rollout on Deployment {
+  environment commitOid createdAt ref { name }
+  latestStatus { state createdAt }
+}
