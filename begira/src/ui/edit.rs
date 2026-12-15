@@ -388,7 +388,7 @@ impl App {
     pub(super) fn edit_key(&mut self, key: KeyCode) {
         let (Overlay::Edit(panel), Load::Ready(info), Some(pr)) = (
             &mut self.overlay,
-            &mut self.details,
+            &mut self.data.details,
             self.prs.get(self.selected),
         ) else {
             return;
@@ -417,7 +417,7 @@ impl App {
 
     pub(super) fn editor(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         self.wants_editor = false;
-        let Load::Ready(info) = &self.details else {
+        let Load::Ready(info) = &self.data.details else {
             return Ok(());
         };
         let original = info.body.as_deref().unwrap_or_default();

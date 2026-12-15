@@ -60,7 +60,7 @@ fn tool(s: &str) -> bool {
         })
 }
 
-pub(super) fn messages(vt: &str) -> Vec<(Role, String)> {
+pub(super) fn submitted(vt: &str) -> String {
     let text = plain(vt);
     let mut lines = text.lines().collect::<Vec<_>>();
     if let Some(index) = lines.iter().rposition(|line| line.starts_with(['›', '❯'])) {
@@ -73,6 +73,11 @@ pub(super) fn messages(vt: &str) -> Vec<(Role, String)> {
             lines.truncate(index);
         }
     }
+    lines.join("\n")
+}
+
+pub(super) fn messages(submitted: &str) -> Vec<(Role, String)> {
+    let lines = submitted.lines().collect::<Vec<_>>();
     let from = lines
         .iter()
         .rposition(|line| line.starts_with(['›', '❯']))
@@ -117,7 +122,7 @@ mod tests {
     #[test]
     fn only_the_current_conversation_and_hidden_links_survive() {
         let s = "› old PR #7\n• old\n› review\x1b[1CPR #9\n    ▸ Ran gh pr view 82\n  └ PR #12\n• See \x1b]8;;https://github.com/o/r/pull/102\x1b\\fix\x1b]8;;\x1b\\\n› draft PR #93";
-        let items = messages(s);
+        let items = messages(&submitted(s));
         assert_eq!(items.len(), 2);
         assert_eq!(
             items.first(),
@@ -132,7 +137,7 @@ mod tests {
     }
     #[test]
     fn handles_a_hidden_composer() {
-        let items = messages("❯ See PR #5\n⏺ Reviewing it now");
+        let items = messages(&submitted("❯ See PR #5\n⏺ Reviewing it now"));
         assert_eq!(items.first(), Some(&(Role::User, "See PR #5".to_string())));
     }
 
@@ -140,7 +145,7 @@ mod tests {
     fn claude_tool_lines_are_not_speech() {
         let s = "❯ review https://github.com/acme/re\n  po/pull/9\n⏺ Bash(gh pr view 42)\n   ⎿ PR #20\n⏺ Ready PR #40\n────\n❯\u{a0}";
         assert_eq!(
-            messages(s),
+            messages(&submitted(s)),
             [
                 (
                     Role::User,

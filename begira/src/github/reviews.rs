@@ -10,7 +10,7 @@ const QUERY: &str = r#"query Reviews($owner:String!, $repo:String!, $number:Int!
       reviewThreads(first:50, after:$endCursor) {
         totalCount pageInfo { hasNextPage endCursor }
         nodes {
-          isResolved isOutdated subjectType path diffSide startLine line originalLine
+          id isResolved isOutdated subjectType path diffSide startLine line originalLine
           comments(first:100) { totalCount nodes { author { login } body } }
         }
       }
@@ -51,6 +51,7 @@ pub(crate) enum Side {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Thread {
+    pub(crate) id: String,
     pub(crate) is_resolved: bool,
     pub(crate) is_outdated: bool,
     pub(crate) subject_type: String,
@@ -271,7 +272,7 @@ mod tests {
     fn partial_review_pages_cannot_report_all_resolved() -> Result<()> {
         let make_page = |resolved| -> Value {
             json!({"data":{"repository":{"pullRequest":{"reviewThreads":{"totalCount":2,"nodes":[
-                {"path":"a","subjectType":"FILE","diffSide":"RIGHT","isResolved":resolved,"isOutdated":false,
+                {"id":"T1","path":"a","subjectType":"FILE","diffSide":"RIGHT","isResolved":resolved,"isOutdated":false,
                  "comments":{"totalCount":1,"nodes":[{"author":null,"body":"example"}]}}
             ]}}}}})
         };

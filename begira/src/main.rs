@@ -1,4 +1,5 @@
 mod github;
+mod hook;
 mod mermaid;
 mod page;
 mod process;
@@ -14,6 +15,7 @@ const HELP: &str = "begira · GitHub PR reader
   begira <URL | owner/repo#number | number> ...
   begira demo       Open the offline example or print it when redirected
   begira watch      Follow Claude Code and Codex in local Rex sessions
+  begira hook       Handle a PostToolUse event from Claude Code or Codex on stdin
 
   d diff    m diagrams    f files    c reviews    u/U unresolved    i CI
   o browser   l label   e edit     r refresh    [/] PRs    ? help    q quit";
@@ -38,6 +40,11 @@ fn main() -> Result<()> {
         }
         mermaid::WORKER => return mermaid::worker(),
         "watch" => return rex::watch(),
+        "hook" => {
+            // Background notifications must never block the agent's tool.
+            drop(hook::run());
+            return Ok(());
+        }
         "demo" => {
             demo = true;
             vec![Pr::parse("acme/harbor#182")?]

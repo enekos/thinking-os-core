@@ -76,8 +76,8 @@ fn shortcuts_and_file_picker_reach_the_requested_patch() -> Result<()> {
 #[test]
 fn diff_failure_keeps_description_and_terminal_controls_are_inert() -> Result<()> {
     let mut app = App::new(vec![Pr::parse("acme/harbor#182")?], true)?;
-    app.patch = Load::Error("diff unavailable".into());
-    if let Load::Ready(info) = &mut app.details {
+    app.data.patch = Load::Error("diff unavailable".into());
+    if let Load::Ready(info) = &mut app.data.details {
         info.title = "hello\u{1b}]52;bad\u{07}".into();
         info.body = Some("<!-- template -->\n**Visible**".into());
     }
@@ -121,7 +121,7 @@ fn review_body() -> Result<Load<Vec<ReviewBody>>> {
 #[test]
 fn review_bodies_expand_without_affecting_unresolved_navigation() -> Result<()> {
     let mut app = demo()?;
-    app.bodies = review_body()?;
+    app.data.bodies = review_body()?;
     let page = render(&mut app, 90, 60)?;
     assert!(page.contains("2 unresolved") && page.contains("1 resolved"));
     assert!(page.contains("1 PR review") && page.contains("Review summary"));
@@ -156,8 +156,8 @@ fn incoming_review_link_focuses_an_existing_pull_after_reflow() -> Result<()> {
         "https://github.com/acme/harbor/pull/182#pullrequestreview-6000000123",
     )?])?;
     assert_eq!(app.prs.len(), 1);
-    app.bodies = review_body()?;
-    app.reviews = Load::Ready(vec![]);
+    app.data.bodies = review_body()?;
+    app.data.reviews = Load::Ready(vec![]);
     for width in [65, 36] {
         let view = render(&mut app, width, 18)?;
         assert!(
@@ -176,12 +176,12 @@ fn incoming_review_link_focuses_an_existing_pull_after_reflow() -> Result<()> {
 #[test]
 fn either_review_source_can_fail_independently() -> Result<()> {
     let mut app = demo()?;
-    app.bodies = Load::Error("failed".into());
+    app.data.bodies = Load::Error("failed".into());
     press(&mut app, KeyCode::Char('c'))?;
     let list = render(&mut app, 70, 12)?;
     assert!(list.contains("PR reviews unavailable") && list.contains("Open @devon"));
-    app.bodies = review_body()?;
-    app.reviews = Load::Error("failed".into());
+    app.data.bodies = review_body()?;
+    app.data.reviews = Load::Error("failed".into());
     let list = render(&mut app, 70, 12)?;
     assert!(list.contains("Inline threads unavailable") && list.contains("PR review @alex"));
     press(&mut app, KeyCode::Enter)?;
@@ -244,7 +244,7 @@ fn unresolved_navigation_skips_resolved_and_wraps() -> Result<()> {
 #[test]
 fn outdated_threads_never_attach_to_reused_line_numbers() -> Result<()> {
     let mut app = demo()?;
-    if let Load::Ready(threads) = &mut app.reviews {
+    if let Load::Ready(threads) = &mut app.data.reviews {
         let t = threads.first_mut().context("missing thread")?;
         t.is_outdated = true;
         t.original_line = Some(27);
@@ -268,7 +268,7 @@ fn outdated_threads_never_attach_to_reused_line_numbers() -> Result<()> {
 #[test]
 fn unavailable_diff_does_not_hide_unresolved_feedback() -> Result<()> {
     let mut app = demo()?;
-    app.patch = Load::Error("Patch too large".to_owned());
+    app.data.patch = Load::Error("Patch too large".to_owned());
     let view = render(&mut app, 76, 60)?;
     assert!(
         view.contains("Patch too large") && view.contains("@devon") && view.contains("CodeRabbit")
@@ -310,17 +310,17 @@ fn ci_states_and_errors_are_distinguishable_from_no_runs() -> Result<()> {
     press(&mut app, KeyCode::Char('i'))?;
     let view = render(&mut app, 70, 12)?;
     assert!(view.contains("Queued") && view.contains("macOS") && view.contains("Passed"));
-    if let Load::Ready(list) = &mut app.checks
+    if let Load::Ready(list) = &mut app.data.checks
         && let Some(check) = list.first_mut()
     {
         check.state = checks::State::Failed;
     }
     assert!(render(&mut app, 70, 12)?.contains("CI ✕ 1 failed"));
-    app.checks = Load::Error("Access denied".into());
+    app.data.checks = Load::Error("Access denied".into());
     let view = render(&mut app, 70, 12)?;
     assert!(view.contains("CI unavailable") && !view.contains("No runs"));
-    app.checks = Load::Ready(vec![]);
-    app.reviews = Load::Error("Reviews failed".into());
+    app.data.checks = Load::Ready(vec![]);
+    app.data.reviews = Load::Error("Reviews failed".into());
     let view = render(&mut app, 70, 12)?;
     assert!(view.contains("No runs") && view.contains("Reviews unavailable"));
     Ok(())
@@ -329,7 +329,7 @@ fn ci_states_and_errors_are_distinguishable_from_no_runs() -> Result<()> {
 #[test]
 fn diagrams_keep_markdown_and_reflow_without_wrapping_edges() -> Result<()> {
     let mut app = demo()?;
-    let Load::Ready(info) = &mut app.details else {
+    let Load::Ready(info) = &mut app.data.details else {
         anyhow::bail!("missing demo")
     };
     info.body = Some("## Before\n\n~~~MERMAID\nflowchart LR\nA[Compile] --> B[Verify] --> C[Release]\n~~~\n\n- [x] After".into());
@@ -363,7 +363,7 @@ fn diagrams_keep_markdown_and_reflow_without_wrapping_edges() -> Result<()> {
 #[test]
 fn diagrams_pan_and_switch_without_switching_prs() -> Result<()> {
     let mut app = App::new(vec![Pr::parse("a/b#1")?, Pr::parse("a/b#2")?], true)?;
-    let Load::Ready(info) = &mut app.details else {
+    let Load::Ready(info) = &mut app.data.details else {
         anyhow::bail!("missing demo")
     };
     info.body = Some("```mermaid\ngraph TD; A-->B\n```\n\nSome text\n\n```mermaid\nsequenceDiagram\nClient->>Middle: Call\nMiddle->>VeryLast: Call\n```".into());
@@ -399,7 +399,7 @@ fn diagrams_pan_and_switch_without_switching_prs() -> Result<()> {
 #[test]
 fn unrenderable_mermaid_keeps_source_and_literal_examples_stay_literal() -> Result<()> {
     let mut app = demo()?;
-    let Load::Ready(info) = &mut app.details else {
+    let Load::Ready(info) = &mut app.data.details else {
         anyhow::bail!("missing demo")
     };
     info.body = Some("````md\n```mermaid\nflowchart LR\nA-->B\n```\n````\n\n```mermaid\ngantt\n  title Roadmap\n```\n\n```mermaid\ngraph TD\nA[unfinished\n```\n\n**Done**".into());
@@ -441,14 +441,14 @@ fn browser_shortcut_and_mouse_target_current_pr_without_stealing_label_input() -
 #[test]
 fn tab_titles_are_bounded_and_terminal_controls_are_inert() -> Result<()> {
     let mut app = demo()?;
-    let Load::Ready(info) = &mut app.details else {
+    let Load::Ready(info) = &mut app.data.details else {
         anyhow::bail!("missing demo")
     };
     info.title = format!("  Cache\u{1b}\u{07}\u{202e}{}", "á".repeat(140));
     let title = app.title();
     assert!(title.starts_with("Cacheá"));
     assert_eq!(title.chars().count(), 128);
-    app.details = Load::Error("unavailable".into());
+    app.data.details = Load::Error("unavailable".into());
     assert_eq!(app.title(), "acme/harbor#182");
     Ok(())
 }

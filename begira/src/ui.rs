@@ -1,4 +1,6 @@
 mod edit;
+mod refresh;
+use refresh::{PERIOD, PullData};
 mod status;
 use crate::github::{
     checks::{self, Check},
@@ -86,18 +88,16 @@ struct App {
     prs: Vec<Pr>,
     selected: usize,
     demo: bool,
-    details: Load<Details>,
-    patch: Load<String>,
+    data: PullData,
+    refreshing: Option<PullData>,
+    next_refresh: Instant,
+    stale: bool,
     page: Page,
     diagrams: Diagrams,
     top: usize,
     height: usize,
     overlay: Overlay,
-    reviews: Load<Vec<Thread>>,
-    bodies: Load<Vec<ReviewBody>>,
     pending_review: Option<String>,
-    checks: Load<Vec<Check>>,
-    next_check: Option<Instant>,
     expanded: Option<ReviewTarget>,
     review_focus: Option<ReviewTarget>,
     notice: Option<String>,
@@ -109,22 +109,21 @@ struct App {
 
 impl App {
     fn new(prs: Vec<Pr>, demo: bool) -> Result<Self> {
-        let mut app = Self {
+        let pr = prs.first().context("Missing pull request")?;
+        Ok(Self {
+            pending_review: pr.review_id.map(|id| id.to_string()),
+            data: PullData::new(pr, demo)?,
+            refreshing: None,
+            next_refresh: Instant::now() + PERIOD,
+            stale: false,
             prs,
             selected: 0,
             demo,
-            details: Load::Error(String::new()),
-            patch: Load::Error(String::new()),
             page: Page::default(),
             diagrams: Diagrams::default(),
             top: 0,
             height: 1,
             overlay: Overlay::None,
-            reviews: Load::Ready(vec![]),
-            bodies: Load::Ready(vec![]),
-            pending_review: None,
-            checks: Load::Ready(vec![]),
-            next_check: None,
             expanded: None,
             review_focus: None,
             notice: None,
@@ -132,16 +131,17 @@ impl App {
             link: Rect::default(),
             wants_editor: false,
             jump_to_diff: false,
-        };
-        app.load(0)?;
-        Ok(app)
+        })
     }
 
     fn load(&mut self, index: usize) -> Result<()> {
         let pr = self.prs.get(index).context("Missing pull request")?;
         self.selected = index;
         self.pending_review = pr.review_id.map(|id| id.to_string());
-        self.next_check = None;
+        self.data = PullData::new(pr, self.demo)?;
+        self.refreshing = None;
+        self.next_refresh = Instant::now() + PERIOD;
+        self.stale = false;
         self.overlay = Overlay::None;
         self.expanded = None;
         self.review_focus = None;
@@ -151,19 +151,6 @@ impl App {
         self.link = Rect::default();
         self.page = Page::default();
         self.diagrams = Diagrams::default();
-        if self.demo {
-            self.details = Load::Ready(serde_json::from_str(include_str!("demo.json"))?);
-            self.patch = Load::Ready(include_str!("demo.diff").to_owned());
-            self.reviews = Load::Ready(reviews::parse(include_str!("demo-reviews.json"))?);
-            self.bodies = Load::Ready(vec![]);
-            self.checks = Load::Ready(checks::parse(include_str!("demo-checks.json"))?);
-        } else {
-            self.details = Load::start(pr.metadata());
-            self.patch = Load::start(pr.diff());
-            self.reviews = Load::start(pr.reviews());
-            self.bodies = Load::start(pr.review_bodies());
-            self.checks = Load::start(pr.checks());
-        }
         Ok(())
     }
 
@@ -215,35 +202,12 @@ impl App {
                 }
             }
         }
-        let meta = self
-            .details
-            .poll(|s| serde_json::from_str(&s).context("Invalid GitHub PR response"));
-        let diff = self.patch.poll(Ok);
-        let reviews = self.reviews.poll(|s| reviews::parse(&s));
-        let bodies = self.bodies.poll(|s| reviews::parse_bodies(&s));
-        let mut checks = self.checks.poll(|s| checks::parse(&s));
-        if (checks || meta) && !self.demo {
-            self.next_check = match (&self.details, &self.checks) {
-                (Load::Ready(info), Load::Ready(list))
-                    if info.state == "open"
-                        && (list.is_empty() || list.iter().any(|c| c.state.in_progress())) =>
-                {
-                    Some(Instant::now() + Duration::from_secs(60))
-                }
-                _ => None,
-            };
-        }
-        if self.next_check.is_some_and(|at| Instant::now() >= at)
-            && let Some(pr) = self.prs.get(self.selected)
-        {
-            self.next_check = None;
-            self.checks = Load::start(pr.checks());
-            checks = true;
-        }
+        let data_changed = self.data.poll();
+        let refreshed = self.poll_refresh(Instant::now());
         let (edit, finished) = match (
             &mut self.overlay,
             self.prs.get(self.selected),
-            &mut self.details,
+            &mut self.data.details,
         ) {
             (Overlay::Edit(panel), Some(pr), Load::Ready(info)) => panel.poll(pr, info),
             _ => (false, false),
@@ -254,16 +218,22 @@ impl App {
             self.notice = Some("Saved on GitHub".into());
         }
         let diagrams = self.diagrams.poll();
-        if meta || diff || reviews || bodies || finished || diagrams {
+        if data_changed || finished || diagrams {
             self.page.width = 0;
         }
-        meta || diff || reviews || bodies || checks || edit || diagrams || browser_error
+        data_changed || refreshed || edit || finished || diagrams || browser_error
     }
 
     fn draw(&mut self, frame: &mut Frame) {
         self.draw_content(frame);
         let area = frame.area();
-        if let Some(msg) = &self.notice
+        let warning = self
+            .stale
+            .then_some("Refresh failed · showing cached data · r retry");
+        if let Some(msg) = self
+            .notice
+            .as_deref()
+            .or(warning.filter(|_| matches!(self.overlay, Overlay::None)))
             && area.height >= 5
         {
             let bar = Rect::new(0, area.height - 1, area.width, 1);
@@ -280,10 +250,11 @@ impl App {
             let Some(pr) = self.prs.get(self.selected) else {
                 return;
             };
-            if !matches!(self.bodies, Load::Loading(_))
+            if !matches!(self.data.bodies, Load::Loading(_))
                 && let Some(id) = self.pending_review.take()
             {
                 if let Some(i) = self
+                    .data
                     .bodies
                     .items()
                     .iter()
@@ -293,7 +264,7 @@ impl App {
                     self.review_focus = self.expanded;
                 } else {
                     self.notice = Some(
-                        match self.bodies {
+                        match self.data.bodies {
                             Load::Error(_) => "PR reviews unavailable · r retry",
                             _ => "No review text at this link · c reviews",
                         }
@@ -304,11 +275,11 @@ impl App {
             self.page = Page::build(
                 width,
                 pr,
-                &self.details,
-                &self.patch,
+                &self.data.details,
+                &self.data.patch,
                 Reviews {
-                    threads: self.reviews.items(),
-                    bodies: self.bodies.items(),
+                    threads: self.data.reviews.items(),
+                    bodies: self.data.bodies.items(),
                     expanded: self.expanded,
                 },
                 &mut self.diagrams,
@@ -363,7 +334,7 @@ impl App {
                 return;
             }
             Overlay::Edit(panel) => {
-                if let Load::Ready(info) = &self.details {
+                if let Load::Ready(info) = &self.data.details {
                     panel.draw(frame, width, margin, info, self.demo);
                 }
                 return;
@@ -542,10 +513,11 @@ impl App {
                 Overlay::Files(i) => (i, self.page.files.len().saturating_sub(1), 'f'),
                 Overlay::Reviews(i) => (
                     i,
-                    (self.reviews.items().len() + self.bodies.items().len()).saturating_sub(1),
+                    (self.data.reviews.items().len() + self.data.bodies.items().len())
+                        .saturating_sub(1),
                     'c',
                 ),
-                Overlay::Checks(i) => (i, self.checks.items().len().saturating_sub(1), 'i'),
+                Overlay::Checks(i) => (i, self.data.checks.items().len().saturating_sub(1), 'i'),
                 _ => return Ok(true),
             };
             let pos = *cursor;
@@ -606,7 +578,7 @@ impl App {
             }
             KeyCode::Char('i') => self.overlay = Overlay::Checks(0),
             KeyCode::Char('u' | 'U') => self.next_unresolved(key == KeyCode::Char('U')),
-            KeyCode::Char('l' | 'e') if !matches!(self.details, Load::Ready(_)) => {
+            KeyCode::Char('l' | 'e') if !matches!(self.data.details, Load::Ready(_)) => {
                 self.notice = Some("PR details required. Press r to retry.".to_owned());
             }
             KeyCode::Char('l') => {
@@ -659,7 +631,7 @@ impl App {
     }
 
     fn title(&self) -> String {
-        if let Load::Ready(info) = &self.details {
+        if let Load::Ready(info) = &self.data.details {
             let text = crate::page::clean(&info.title);
             if !text.trim().is_empty() {
                 return text.trim().chars().take(128).collect();
@@ -671,6 +643,11 @@ impl App {
     }
 
     fn run(&mut self, terminal: &mut DefaultTerminal, inbox: Option<Inbox>) -> Result<()> {
+        let pushes = if self.demo {
+            None
+        } else {
+            crate::hook::Listener::bind().ok()
+        };
         let mut dirty = true;
         let mut previous = String::new();
         loop {
@@ -684,6 +661,12 @@ impl App {
             {
                 dirty |= self.receive(socket.receive()?)?;
             }
+            if let Some(listener) = &pushes
+                && let Some(pr) = self.prs.get(self.selected)
+                && listener.pending(pr, &self.data.details)
+            {
+                self.next_refresh = Instant::now();
+            }
             dirty |= self.update();
             if dirty {
                 let title = self.title();
@@ -696,13 +679,10 @@ impl App {
             }
             let loading = self.browser.is_some()
                 || self.diagrams.pending()
-                || matches!(self.details, Load::Loading(_))
-                || matches!(self.patch, Load::Loading(_))
-                || matches!(self.reviews, Load::Loading(_))
-                || matches!(self.bodies, Load::Loading(_))
-                || matches!(self.checks, Load::Loading(_))
+                || self.data.loading()
+                || self.refreshing.is_some()
                 || matches!(&self.overlay,Overlay::Edit(p) if p.pending());
-            if !loading && inbox.is_none() && self.next_check.is_none()
+            if !loading && inbox.is_none() && self.demo
                 || event::poll(Duration::from_millis(if loading { 15 } else { 200 }))?
             {
                 if !self.handle(event::read()?)? {
