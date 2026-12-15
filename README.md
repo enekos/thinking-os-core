@@ -15,6 +15,7 @@ tools/       one Rust crate, three binaries
                sare    pipeline: extract (pages, git, github, github-issues, linear) · fuse · serve · retype · viz
                zaindu  watcher: PR and Linear issue transitions → ledger + inbox proposals
                ikusi   graph viewer on 127.0.0.1:4747
+begira/      standalone terminal PR reader with optional automatic Rex splits
 artalde/     the agent control plane: an egui window over every coding agent on the machine
 template/    the wiki skeleton: CLAUDE.md, ontology, coding-memory examples, scripts/,
                and the engineering library (below)
@@ -24,6 +25,17 @@ install.sh   download a release, create/upgrade the wiki, link skills, enable th
 packaging/   release bundling, the update command, and offline installer tests
 RELEASING.md maintainer release and recovery instructions
 ```
+
+## Read a GitHub pull request
+
+[**Begira**](begira/README.md) shows a PR with inline Mermaid diagrams,
+syntax-highlighted diffs, review threads and CI results in a terminal. Press
+`m` to expand a diagram, `o` to open GitHub, `l` to add a label or `e` to edit the
+description in Neovim. Run
+`cargo run --manifest-path begira/Cargo.toml -- demo` to try it offline.
+On macOS, `./begira/install-macos.sh enable` installs the command and enables
+automatic side panes for Claude Code and Codex in Rex. This is separate from
+the wiki installer.
 
 ## Quick start
 

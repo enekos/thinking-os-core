@@ -1,0 +1,371 @@
+use super::*;
+use ratatui::{Terminal, backend::TestBackend, crossterm::event::KeyEvent};
+
+fn render(app: &mut App, w: u16, h: u16) -> Result<String> {
+    let mut t = Terminal::new(TestBackend::new(w, h))?;
+    t.draw(|f| app.draw(f))?;
+    let buf = t.backend().buffer();
+    Ok(buf
+        .content
+        .chunks(usize::from(w))
+        .map(|row| {
+            row.iter()
+                .map(|c| c.symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+fn press(app: &mut App, k: KeyCode) -> Result<()> {
+    assert!(app.handle(Event::Key(KeyEvent::new(k, KeyModifiers::empty())))?);
+    Ok(())
+}
+
+#[test]
+fn narrow_pane_renders_all_sections_and_reflows() -> Result<()> {
+    let mut app = App::new(vec![Pr::parse("acme/harbor#182")?], true)?;
+    let small = render(&mut app, 44, 46)?;
+    for snippet in [
+        "#182",
+        "Open",
+        "Keep the last successful",
+        "@mira",
+        "bug",
+        "ready for review",
+        "Verified?",
+        "Publish",
+        "Keep last",
+        "Verification",
+        "Changes",
+        "src/cache.rs",
+        "-     cache.clear();",
+        "+     if next.verified()",
+    ] {
+        assert!(small.contains(snippet), "{snippet:?} missing in {small}");
+    }
+    let narrow = app.page.rows.len();
+    let large = render(&mut app, 100, 40)?;
+    assert!(large.contains("Keep the last successful build in the release cache"));
+    assert!(app.page.rows.len() < narrow);
+    for width in [1, 15, 16, 24, 32, 55, 80] {
+        render(&mut app, width, 5)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn shortcuts_and_file_picker_reach_the_requested_patch() -> Result<()> {
+    let mut app = App::new(vec![Pr::parse("acme/harbor#182")?], true)?;
+    render(&mut app, 58, 8)?;
+    press(&mut app, KeyCode::Char('d'))?;
+    assert!(render(&mut app, 58, 8)?.contains("Changes   2 files"));
+    press(&mut app, KeyCode::Char('f'))?;
+    let files = render(&mut app, 58, 8)?;
+    assert!(files.contains("› src/cache.rs") && files.contains("+3 −1"));
+    press(&mut app, KeyCode::Down)?;
+    press(&mut app, KeyCode::Enter)?;
+    assert!(render(&mut app, 58, 8)?.contains("keeps_previous_release"));
+    press(&mut app, KeyCode::Char('g'))?;
+    assert!(render(&mut app, 58, 8)?.contains("@mira"));
+    Ok(())
+}
+
+#[test]
+fn diff_failure_keeps_description_and_terminal_controls_are_inert() -> Result<()> {
+    let mut app = App::new(vec![Pr::parse("acme/harbor#182")?], true)?;
+    app.patch = Load::Error("diff unavailable".into());
+    if let Load::Ready(info) = &mut app.details {
+        info.title = "hello\u{1b}]52;bad\u{07}".into();
+        info.body = Some("<!-- template -->\n**Visible**".into());
+    }
+    let view = render(&mut app, 60, 24)?;
+    assert!(view.contains("Visible") && view.contains("diff unavailable"));
+    assert!(!view.contains("template") && !view.contains(['\u{1b}', '\u{7}']));
+    Ok(())
+}
+
+#[test]
+fn history_is_bounded_and_repeated_mentions_keep_the_scroll_position() -> Result<()> {
+    let mut app = App::new(vec![Pr::parse("acme/harbor#1")?], true)?;
+    for n in 2..40 {
+        app.receive(vec![Pr::parse(&format!("acme/harbor#{n}"))?])?;
+    }
+    assert_eq!(app.prs.len(), 32);
+    app.top = 3;
+    app.receive(vec![Pr::parse("acme/harbor#39")?])?;
+    assert_eq!(app.top, 3);
+    press(&mut app, KeyCode::Right)?;
+    assert!(render(&mut app, 60, 12)?.contains("#38 "));
+    Ok(())
+}
+
+fn demo() -> Result<App> {
+    App::new(vec![Pr::parse("acme/harbor#182")?], true)
+}
+
+#[test]
+fn threads_anchor_to_the_correct_side_and_keep_replies() -> Result<()> {
+    let mut app = demo()?;
+    let screen = render(&mut app, 88, 60)?;
+    let positions = [
+        "cache.clear();",
+        "Resolved  −27",
+        "if next.verified()",
+        "Unresolved  L27",
+        "@devon",
+        "↳ @mira",
+        "cache.replace(next)",
+        "assert_eq!",
+        "Unresolved  L46",
+        "CodeRabbit",
+    ]
+    .map(|s| screen.find(s).expect("missing inline row"));
+    assert!(
+        positions.windows(2).all(|p| p.first() < p.last()),
+        "{screen}"
+    );
+    assert!(screen.contains("2 unresolved") && screen.contains("1 resolved"));
+    assert!(!screen.contains("Thanks for replacing"));
+    press(&mut app, KeyCode::Char('c'))?;
+    let list = render(&mut app, 76, 15)?;
+    assert!(list.contains("@devon") && list.contains("CodeRabbit") && list.contains("↳ 1"));
+    press(&mut app, KeyCode::End)?;
+    press(&mut app, KeyCode::Enter)?;
+    assert!(render(&mut app, 78, 13)?.contains("Thanks for replacing"));
+    Ok(())
+}
+
+#[test]
+fn unresolved_navigation_skips_resolved_and_wraps() -> Result<()> {
+    let mut app = demo()?;
+    render(&mut app, 55, 14)?;
+    for (key, who) in [
+        ('u', "@devon"),
+        ('u', "CodeRabbit"),
+        ('u', "@devon"),
+        ('U', "CodeRabbit"),
+    ] {
+        press(&mut app, KeyCode::Char(key))?;
+        let view = render(&mut app, 55, 14)?;
+        assert!(
+            view.contains(who) && view.contains("›╭ ● Unresolved"),
+            "{view}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn outdated_threads_never_attach_to_reused_line_numbers() -> Result<()> {
+    let mut app = demo()?;
+    if let Load::Ready(threads) = &mut app.reviews {
+        let t = threads.first_mut().context("missing thread")?;
+        t.is_outdated = true;
+        t.original_line = Some(27);
+        t.line = None;
+    }
+    let view = render(&mut app, 75, 70)?;
+    assert!(view.contains("2 unresolved"));
+    let (diff, detached) = view
+        .split_once("Outside the current diff")
+        .context("missing section")?;
+    assert!(!diff.contains("@devon"));
+    assert!(
+        detached.contains("Outdated") && detached.contains("L27") && detached.contains("@devon")
+    );
+    press(&mut app, KeyCode::Char('c'))?;
+    let view = render(&mut app, 75, 12)?;
+    assert!(view.contains("› ● Open CodeRabbit"));
+    Ok(())
+}
+
+#[test]
+fn unavailable_diff_does_not_hide_unresolved_feedback() -> Result<()> {
+    let mut app = demo()?;
+    app.patch = Load::Error("Patch too large".to_owned());
+    let view = render(&mut app, 76, 60)?;
+    assert!(
+        view.contains("Patch too large") && view.contains("@devon") && view.contains("CodeRabbit")
+    );
+    Ok(())
+}
+
+#[test]
+fn label_autocomplete_needs_explicit_confirmation_and_preserves_labels() -> Result<()> {
+    let mut app = demo()?;
+    for confirm in [false, true] {
+        for c in "lNEE".chars() {
+            press(&mut app, KeyCode::Char(c))?;
+        }
+        press(&mut app, KeyCode::Tab)?;
+        let view = render(&mut app, 65, 11)?;
+        assert!(view.contains("Find label  needs tests") && !view.contains("documentation"));
+        press(&mut app, KeyCode::Enter)?;
+        assert!(render(&mut app, 65, 11)?.contains("Add “needs tests”"));
+        press(
+            &mut app,
+            if confirm {
+                KeyCode::Char('y')
+            } else {
+                KeyCode::Esc
+            },
+        )?;
+        let summary = render(&mut app, 65, 16)?;
+        assert_eq!(summary.contains("needs tests"), confirm);
+        assert!(summary.contains("bug") && summary.contains("ready for review"));
+    }
+    Ok(())
+}
+
+#[test]
+fn ci_states_and_errors_are_distinguishable_from_no_runs() -> Result<()> {
+    let mut app = demo()?;
+    assert!(render(&mut app, 70, 12)?.contains("CI ◉ Running 2/4"));
+    press(&mut app, KeyCode::Char('i'))?;
+    let view = render(&mut app, 70, 12)?;
+    assert!(view.contains("Queued") && view.contains("macOS") && view.contains("Passed"));
+    if let Load::Ready(list) = &mut app.checks
+        && let Some(check) = list.first_mut()
+    {
+        check.state = checks::State::Failed;
+    }
+    assert!(render(&mut app, 70, 12)?.contains("CI ✕ 1 failed"));
+    app.checks = Load::Error("Access denied".into());
+    let view = render(&mut app, 70, 12)?;
+    assert!(view.contains("CI unavailable") && !view.contains("No runs"));
+    app.checks = Load::Ready(vec![]);
+    app.reviews = Load::Error("Reviews failed".into());
+    let view = render(&mut app, 70, 12)?;
+    assert!(view.contains("No runs") && view.contains("Reviews unavailable"));
+    Ok(())
+}
+
+#[test]
+fn diagrams_keep_markdown_and_reflow_without_wrapping_edges() -> Result<()> {
+    let mut app = demo()?;
+    let Load::Ready(info) = &mut app.details else {
+        anyhow::bail!("missing demo")
+    };
+    info.body = Some("## Before\n\n~~~MERMAID\nflowchart LR\nA[Compile] --> B[Verify] --> C[Release]\n~~~\n\n- [x] After".into());
+    let wide = render(&mut app, 85, 32)?;
+    assert!(
+        wide.lines()
+            .any(|l| l.contains("Compile") && l.contains("►") && l.contains("Release")),
+        "{wide}"
+    );
+    let narrow = render(&mut app, 30, 42)?;
+    assert_eq!(narrow.matches('▼').count(), 2, "{narrow}");
+    assert!(!narrow.contains("flowchart LR"));
+    assert!(narrow.contains("Before") && narrow.contains("[x] After"));
+    assert!(
+        app.page
+            .rows
+            .iter()
+            .take(app.page.changes)
+            .all(|l| l.width() <= 28)
+    );
+    press(&mut app, KeyCode::Char('m'))?;
+    assert!(render(&mut app, 36, 24)?.contains("Flowchart   1/1"));
+    press(&mut app, KeyCode::Char('s'))?;
+    assert!(render(&mut app, 75, 12)?.contains("flowchart LR"));
+    press(&mut app, KeyCode::Esc)?;
+    press(&mut app, KeyCode::Char('d'))?;
+    assert!(render(&mut app, 56, 10)?.contains("Changes   2 files"));
+    Ok(())
+}
+
+#[test]
+fn diagrams_pan_and_switch_without_switching_prs() -> Result<()> {
+    let mut app = App::new(vec![Pr::parse("a/b#1")?, Pr::parse("a/b#2")?], true)?;
+    let Load::Ready(info) = &mut app.details else {
+        anyhow::bail!("missing demo")
+    };
+    info.body = Some("```mermaid\ngraph TD; A-->B\n```\n\nSome text\n\n```mermaid\nsequenceDiagram\nClient->>Middle: Call\nMiddle->>VeryLast: Call\n```".into());
+    let page = render(&mut app, 32, 38)?;
+    assert!(
+        page.contains("m pan") && page.contains("Some text"),
+        "{page}"
+    );
+    press(&mut app, KeyCode::Char('m'))?;
+    press(&mut app, KeyCode::Char('n'))?;
+    let left = render(&mut app, 32, 20)?;
+    assert!(
+        left.contains("2/2") && left.contains("Client") && !left.contains("VeryLast"),
+        "{left}"
+    );
+    for _ in 0..15 {
+        press(&mut app, KeyCode::Right)?;
+    }
+    let right = render(&mut app, 32, 20)?;
+    assert!(
+        right.contains("VeryLast") && !right.contains("Client"),
+        "{right}"
+    );
+    assert_eq!(app.selected, 0);
+    press(&mut app, KeyCode::Char('p'))?;
+    assert!(render(&mut app, 32, 20)?.contains("Flowchart   1/2"));
+    press(&mut app, KeyCode::Esc)?;
+    press(&mut app, KeyCode::Right)?;
+    assert_eq!(app.selected, 1);
+    Ok(())
+}
+
+#[test]
+fn unrenderable_mermaid_keeps_source_and_literal_examples_stay_literal() -> Result<()> {
+    let mut app = demo()?;
+    let Load::Ready(info) = &mut app.details else {
+        anyhow::bail!("missing demo")
+    };
+    info.body = Some("````md\n```mermaid\nflowchart LR\nA-->B\n```\n````\n\n```mermaid\ngantt\n  title Roadmap\n```\n\n```mermaid\ngraph TD\nA[unfinished\n```\n\n**Done**".into());
+    let page = render(&mut app, 80, 48)?;
+    assert!(
+        page.contains("A-->B")
+            && page.contains("title Roadmap")
+            && page.contains("A[unfinished")
+            && page.contains("Done"),
+        "{page}"
+    );
+    assert_eq!(page.matches("Mermaid · source").count(), 2);
+    assert!(!page.contains("m expand") && !page.contains('\u{1f}'));
+    Ok(())
+}
+
+#[test]
+fn browser_shortcut_and_mouse_target_current_pr_without_stealing_label_input() -> Result<()> {
+    use ratatui::crossterm::event::MouseEvent;
+    let mut app = App::new(vec![Pr::parse("a/b#1")?, Pr::parse("c/d#2")?], true)?;
+    assert!(render(&mut app, 58, 12)?.contains("o browser"));
+    press(&mut app, KeyCode::Char('o'))?;
+    assert!(render(&mut app, 58, 12)?.contains("https://github.com/a/b/pull/1"));
+    press(&mut app, KeyCode::Right)?;
+    render(&mut app, 58, 12)?;
+    app.handle(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 3,
+        row: 0,
+        modifiers: KeyModifiers::empty(),
+    }))?;
+    assert!(render(&mut app, 58, 12)?.contains("https://github.com/c/d/pull/2"));
+    press(&mut app, KeyCode::Char('l'))?;
+    press(&mut app, KeyCode::Char('o'))?;
+    assert!(render(&mut app, 58, 12)?.contains("Find label  o"));
+    Ok(())
+}
+
+#[test]
+fn tab_titles_are_bounded_and_terminal_controls_are_inert() -> Result<()> {
+    let mut app = demo()?;
+    let Load::Ready(info) = &mut app.details else {
+        anyhow::bail!("missing demo")
+    };
+    info.title = format!("  Cache\u{1b}\u{07}\u{202e}{}", "á".repeat(140));
+    let title = app.title();
+    assert!(title.starts_with("Cacheá"));
+    assert_eq!(title.chars().count(), 128);
+    app.details = Load::Error("unavailable".into());
+    assert_eq!(app.title(), "acme/harbor#182");
+    Ok(())
+}

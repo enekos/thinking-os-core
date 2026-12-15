@@ -1,0 +1,61 @@
+mod github;
+mod mermaid;
+mod page;
+mod process;
+mod rex;
+mod ui;
+
+use anyhow::{Result, ensure};
+use github::Pr;
+use std::io::{self, IsTerminal};
+
+const HELP: &str = "begira · GitHub PR reader
+
+  begira <URL | owner/repo#number | number> ...
+  begira demo       Open the offline example or print it when redirected
+  begira watch      Follow Claude Code and Codex in local Rex sessions
+
+  d diff    m diagrams    f files    c threads    u/U unresolved    i CI
+  o browser   l label   e edit     r refresh    [/] PRs    ? help    q quit";
+
+fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).take(34).collect();
+    let mut args = args.iter().map(String::as_str);
+    let Some(first) = args.next() else {
+        println!("{HELP}");
+        return Ok(());
+    };
+    let mut inbox = None;
+    let mut demo = false;
+    let prs = match first {
+        "-h" | "--help" => {
+            println!("{HELP}");
+            return Ok(());
+        }
+        "-V" | "--version" => {
+            println!("begira {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        mermaid::WORKER => return mermaid::worker(),
+        "watch" => return rex::watch(),
+        "demo" => {
+            demo = true;
+            vec![Pr::parse("acme/harbor#182")?]
+        }
+        "pane" => {
+            inbox = Some(rex::Inbox::bind(args.next().unwrap_or_default())?);
+            args.map(Pr::parse).collect::<Result<Vec<_>>>()?
+        }
+        _ => std::iter::once(first)
+            .chain(args)
+            .map(Pr::parse)
+            .collect::<Result<Vec<_>>>()?,
+    };
+    ensure!(!prs.is_empty(), "Missing PR");
+    let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
+    if demo && !interactive {
+        return ui::demo_preview(prs);
+    }
+    ensure!(interactive, "Open begira in an interactive terminal");
+    ui::run(prs, inbox, demo)
+}

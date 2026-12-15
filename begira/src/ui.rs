@@ -1,0 +1,710 @@
+mod edit;
+mod status;
+use crate::github::{
+    checks::{self, Check},
+    reviews::{self, Thread},
+};
+use edit::Edit;
+use std::io::{self, Write};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use ratatui::crossterm::{
+    event::{
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
+        MouseButton, MouseEventKind,
+    },
+    execute,
+    terminal::SetTitle,
+};
+use ratatui::layout::Rect;
+use ratatui::style::{Style, Stylize};
+use ratatui::text::Line;
+use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
+use ratatui::{DefaultTerminal, Frame};
+
+use crate::github::{Details, Pr};
+use crate::page::{BG, BLUE, Diagrams, GREEN, INK, MUTED, PANEL, Page, RED};
+use crate::process::Request;
+use crate::rex::Inbox;
+use unicode_width::UnicodeWidthStr;
+
+#[derive(Debug)]
+pub(crate) enum Load<T> {
+    Loading(Request),
+    Ready(T),
+    Error(String),
+}
+
+impl<T> Load<Vec<T>> {
+    fn items(&self) -> &[T] {
+        match self {
+            Self::Ready(items) => items,
+            _ => &[],
+        }
+    }
+}
+
+impl<T> Load<T> {
+    fn start(request: Result<Request>) -> Self {
+        match request {
+            Ok(r) => Self::Loading(r),
+            Err(e) => Self::Error(format!("{e:#}")),
+        }
+    }
+
+    pub(crate) fn poll(&mut self, parse: impl FnOnce(String) -> Result<T>) -> bool {
+        let Self::Loading(req) = self else {
+            return false;
+        };
+        let result = match req.poll() {
+            Ok(None) => return false,
+            Ok(Some(s)) => parse(s),
+            Err(err) => Err(err),
+        };
+        *self = match result {
+            Ok(v) => Self::Ready(v),
+            Err(e) => Self::Error(format!("{e:#}")),
+        };
+        true
+    }
+}
+
+#[derive(Debug, Default)]
+enum Overlay {
+    #[default]
+    None,
+    Help,
+    Files(usize),
+    Reviews(usize),
+    Checks(usize),
+    Edit(Box<Edit>),
+}
+
+#[derive(Debug)]
+struct App {
+    prs: Vec<Pr>,
+    selected: usize,
+    demo: bool,
+    details: Load<Details>,
+    patch: Load<String>,
+    page: Page,
+    diagrams: Diagrams,
+    top: usize,
+    height: usize,
+    overlay: Overlay,
+    reviews: Load<Vec<Thread>>,
+    checks: Load<Vec<Check>>,
+    next_check: Option<Instant>,
+    expanded: Option<usize>,
+    thread_focus: Option<usize>,
+    notice: Option<String>,
+    browser: Option<Request>,
+    link: Rect,
+    wants_editor: bool,
+    jump_to_diff: bool,
+}
+
+impl App {
+    fn new(prs: Vec<Pr>, demo: bool) -> Result<Self> {
+        let mut app = Self {
+            prs,
+            selected: 0,
+            demo,
+            details: Load::Error(String::new()),
+            patch: Load::Error(String::new()),
+            page: Page::default(),
+            diagrams: Diagrams::default(),
+            top: 0,
+            height: 1,
+            overlay: Overlay::None,
+            reviews: Load::Ready(vec![]),
+            checks: Load::Ready(vec![]),
+            next_check: None,
+            expanded: None,
+            thread_focus: None,
+            notice: None,
+            browser: None,
+            link: Rect::default(),
+            wants_editor: false,
+            jump_to_diff: false,
+        };
+        app.load(0)?;
+        Ok(app)
+    }
+
+    fn load(&mut self, index: usize) -> Result<()> {
+        let pr = self.prs.get(index).context("Missing pull request")?;
+        self.selected = index;
+        self.next_check = None;
+        self.overlay = Overlay::None;
+        self.expanded = None;
+        self.thread_focus = None;
+        self.notice = None;
+        self.top = 0;
+        self.jump_to_diff = false;
+        self.link = Rect::default();
+        self.page = Page::default();
+        self.diagrams = Diagrams::default();
+        if self.demo {
+            self.details = Load::Ready(serde_json::from_str(include_str!("demo.json"))?);
+            self.patch = Load::Ready(include_str!("demo.diff").to_owned());
+            self.reviews = Load::Ready(reviews::parse(include_str!("demo-reviews.json"))?);
+            self.checks = Load::Ready(checks::parse(include_str!("demo-checks.json"))?);
+        } else {
+            self.details = Load::start(pr.metadata());
+            self.patch = Load::start(pr.diff());
+            self.reviews = Load::start(pr.reviews());
+            self.checks = Load::start(pr.checks());
+        }
+        Ok(())
+    }
+
+    fn receive(&mut self, incoming: Vec<Pr>) -> Result<bool> {
+        if incoming.is_empty() {
+            return Ok(false);
+        }
+        let current = self.prs.get(self.selected).cloned();
+        for pr in incoming.into_iter().rev() {
+            self.prs.retain(|p| p != &pr);
+            self.prs.insert(0, pr);
+        }
+        self.prs.truncate(32);
+        if current.as_ref() != self.prs.first() {
+            self.load(0)?;
+        } else {
+            self.selected = 0;
+        }
+        Ok(true)
+    }
+
+    fn open_pr(&mut self) {
+        let Some(pr) = self.prs.get(self.selected) else {
+            return;
+        };
+        if self.demo {
+            self.notice = Some(format!("Demo · {}", pr.url()));
+        } else if self.browser.is_none() {
+            match pr.open_browser() {
+                Ok(request) => self.browser = Some(request),
+                Err(err) => self.notice = Some(format!("Browser error · {err}")),
+            }
+        }
+    }
+
+    fn update(&mut self) -> bool {
+        let mut browser_error = false;
+        if let Some(request) = &mut self.browser {
+            match request.poll() {
+                Ok(None) => {}
+                Ok(Some(_)) => self.browser = None,
+                Err(err) => {
+                    self.browser = None;
+                    self.notice = Some(format!("Browser error · {err}"));
+                    browser_error = true;
+                }
+            }
+        }
+        let meta = self
+            .details
+            .poll(|s| serde_json::from_str(&s).context("Invalid GitHub PR response"));
+        let diff = self.patch.poll(Ok);
+        let reviews = self.reviews.poll(|s| reviews::parse(&s));
+        let mut checks = self.checks.poll(|s| checks::parse(&s));
+        if (checks || meta) && !self.demo {
+            self.next_check = match (&self.details, &self.checks) {
+                (Load::Ready(info), Load::Ready(list))
+                    if info.state == "open"
+                        && (list.is_empty() || list.iter().any(|c| c.state.in_progress())) =>
+                {
+                    Some(Instant::now() + Duration::from_secs(60))
+                }
+                _ => None,
+            };
+        }
+        if self.next_check.is_some_and(|at| Instant::now() >= at)
+            && let Some(pr) = self.prs.get(self.selected)
+        {
+            self.next_check = None;
+            self.checks = Load::start(pr.checks());
+            checks = true;
+        }
+        let (edit, finished) = match (
+            &mut self.overlay,
+            self.prs.get(self.selected),
+            &mut self.details,
+        ) {
+            (Overlay::Edit(panel), Some(pr), Load::Ready(info)) => panel.poll(pr, info),
+            _ => (false, false),
+        };
+        if finished {
+            self.overlay = Overlay::None;
+            self.top = 0;
+            self.notice = Some("Saved on GitHub".into());
+        }
+        let diagrams = self.diagrams.poll();
+        if meta || diff || reviews || finished || diagrams {
+            self.page.width = 0;
+        }
+        meta || diff || reviews || checks || edit || diagrams || browser_error
+    }
+
+    fn draw(&mut self, frame: &mut Frame) {
+        self.draw_content(frame);
+        let area = frame.area();
+        if let Some(msg) = &self.notice
+            && area.height >= 5
+        {
+            let bar = Rect::new(0, area.height - 1, area.width, 1);
+            frame.render_widget(Clear, bar);
+            frame.render_widget(
+                Line::from(format!(" {}", crate::page::clean(msg)).fg(BLUE)).bg(PANEL),
+                bar,
+            );
+        }
+    }
+
+    fn reflow(&mut self, width: u16) {
+        if self.page.width != width {
+            let Some(pr) = self.prs.get(self.selected) else {
+                return;
+            };
+            self.page = Page::build(
+                width,
+                pr,
+                &self.details,
+                &self.patch,
+                self.reviews.items(),
+                self.expanded,
+                &mut self.diagrams,
+            );
+            if let Some(row) = self.thread_focus.and_then(|i| self.page.thread_rows.get(i)) {
+                self.top = row.saturating_sub(1);
+            }
+            if self.jump_to_diff {
+                self.top = self.page.changes;
+            }
+        }
+    }
+
+    fn draw_content(&mut self, frame: &mut Frame) {
+        self.link = Rect::default();
+        let area = frame.area();
+        frame.render_widget(Block::default().bg(BG).fg(INK), area);
+        if area.width < 16 || area.height < 5 {
+            frame.render_widget("Resize pane", area);
+            return;
+        }
+        let margin = if area.width >= 54 { 2 } else { 1 };
+        let width = area.width - margin * 2;
+        self.height = usize::from(area.height - 3);
+        self.reflow(width);
+        let row = |y| Rect::new(margin, y, width, 1);
+        frame.render_widget(&self.page.header, row(0));
+        if let Some(chip) = self.page.header.spans.first() {
+            self.link = Rect::new(
+                margin,
+                0,
+                u16::try_from(chip.width()).unwrap_or(width).min(width),
+                1,
+            );
+        }
+        frame.render_widget(self.status(width), row(1));
+        if self.diagrams.draw(frame, width, margin) {
+            return;
+        }
+        match &mut self.overlay {
+            Overlay::Files(selected) => {
+                let index = *selected;
+                self.draw_files(frame, index, width, margin);
+                return;
+            }
+            Overlay::Reviews(selected) | Overlay::Checks(selected) => {
+                let index = *selected;
+                self.draw_status_panel(frame, width, margin, index);
+                return;
+            }
+            Overlay::Edit(panel) => {
+                if let Load::Ready(info) = &self.details {
+                    panel.draw(frame, width, margin, info, self.demo);
+                }
+                return;
+            }
+            _ => {}
+        }
+        let mut max = self.page.rows.len().saturating_sub(self.height);
+        self.top = self.top.min(max + 1);
+        let mut y = 2;
+        if self.top < self.page.detached.unwrap_or(usize::MAX)
+            && let Some(file) = self.page.files.iter().rev().find(|f| f.row <= self.top)
+            && file.row < self.top
+            && area.height > 6
+            && let Some(header) = self.page.rows.get(file.row)
+        {
+            frame.render_widget(header, row(y));
+            y += 1;
+            self.height -= 1;
+            max += 1;
+        }
+        self.top = self.top.min(max);
+        let focus = self
+            .thread_focus
+            .and_then(|i| self.page.thread_rows.get(i))
+            .copied();
+        for (y, (pos, line)) in
+            (y..area.height - 1).zip(self.page.rows.iter().enumerate().skip(self.top))
+        {
+            frame.render_widget(line, row(y));
+            if focus == Some(pos) {
+                frame.render_widget(
+                    "›".fg(crate::page::GOLD).bold(),
+                    Rect::new(margin - 1, y, 1, 1),
+                );
+            }
+        }
+        let mut footer = Line::default();
+        if self.prs.len() > 1 {
+            footer.push_span(
+                format!("‹ {}/{} ›  ", self.selected + 1, self.prs.len())
+                    .fg(BLUE)
+                    .bold(),
+            );
+        }
+        let remaining = usize::from(width).saturating_sub(footer.width());
+        let keys = [
+            "o browser  d diff  f files  c threads  u next  i CI  l labels  e edit  ?  q",
+            "o browser  d diff  c threads  u next  i CI  l add  e edit  ?",
+            "o browser  d diff  c threads  i CI  l  e  ?",
+            "o browser  d  c  u  i  l  e  ?",
+            "o browser  ?",
+        ]
+        .into_iter()
+        .find(|line| line.len() <= remaining)
+        .unwrap_or("o  ?");
+        footer.push_span(keys.fg(MUTED));
+        if let Some(percent) = (self.top * 100).checked_div(max) {
+            let pos = format!("{percent}%");
+            let gap = usize::from(width).saturating_sub(footer.width() + pos.len());
+            if gap > 0 {
+                footer.push_span(" ".repeat(gap));
+                footer.push_span(pos.fg(BLUE));
+            }
+        }
+        frame.render_widget(
+            Block::default().bg(PANEL),
+            Rect::new(0, area.height - 1, area.width, 1),
+        );
+        frame.render_widget(footer, row(area.height - 1));
+        if matches!(self.overlay, Overlay::Help) {
+            let popup = area.centered(
+                ratatui::layout::Constraint::Max(47),
+                ratatui::layout::Constraint::Max(19),
+            );
+            frame.render_widget(Clear, popup);
+            frame.render_widget(Paragraph::new(
+                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Review threads\n  u U         Next / previous unresolved\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
+                .wrap(Wrap{trim:false}).style(Style::new().fg(INK).bg(PANEL))
+                .block(Block::bordered().title(" Begira · Shortcuts ").border_style(Style::new().fg(BLUE))),popup);
+        }
+    }
+
+    fn draw_files(&self, frame: &mut Frame, selected: usize, width: u16, margin: u16) {
+        let row = |y| Rect::new(margin, y, width, 1);
+        let count = self.page.files.len();
+        frame.render_widget(format!("Files changed  ·  {count}").fg(BLUE).bold(), row(1));
+        let offset = (selected + 1).saturating_sub(self.height);
+        for (i, file) in self
+            .page
+            .files
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(self.height)
+        {
+            let Ok(y) = u16::try_from(i - offset + 2) else {
+                break;
+            };
+            let open = if file.unresolved == 0 {
+                String::new()
+            } else {
+                format!(" ●{}", file.unresolved)
+            };
+            let add = format!(" +{}", file.added);
+            let del = format!(" −{}", file.removed);
+            let mut line = Line::from(if i == selected { "› " } else { "  " });
+            let room =
+                usize::from(width).saturating_sub(3 + open.width() + add.len() + del.width());
+            if file.name.width() > room {
+                let mut chars = file.name.chars();
+                let mut size = file.name.width();
+                while size >= room {
+                    let Some(c) = chars.next() else {
+                        break;
+                    };
+                    size = size.saturating_sub(
+                        unicode_width::UnicodeWidthChar::width(c).unwrap_or_default(),
+                    );
+                }
+                line.push_span(format!("…{}", chars.as_str()));
+            } else {
+                line.push_span(file.name.as_str());
+            }
+            line.push_span(" ".repeat((room + 3).saturating_sub(line.width())));
+            line.push_span(open.fg(crate::page::GOLD));
+            line.push_span(add.fg(GREEN));
+            line.push_span(del.fg(RED));
+            if i == selected {
+                line = line.bg(PANEL).bold();
+            }
+            frame.render_widget(line, row(y));
+        }
+        frame.render_widget(
+            "↑↓ select   Enter jump   Esc back".fg(MUTED),
+            row(frame.area().height - 1),
+        );
+    }
+
+    fn handle(&mut self, event: Event) -> Result<bool> {
+        let key = match event {
+            Event::Key(k) if k.kind != KeyEventKind::Release => {
+                if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
+                    return Ok(false);
+                }
+                k.code
+            }
+            Event::Mouse(m) => match m.kind {
+                MouseEventKind::Down(MouseButton::Left)
+                    if self.link.contains((m.column, m.row).into()) =>
+                {
+                    self.notice = None;
+                    self.open_pr();
+                    return Ok(true);
+                }
+                MouseEventKind::ScrollDown => KeyCode::Down,
+                MouseEventKind::ScrollUp => KeyCode::Up,
+                _ => return Ok(true),
+            },
+            _ => return Ok(true),
+        };
+        self.notice = None;
+        if matches!(self.overlay, Overlay::Edit(_)) {
+            self.edit_key(key);
+            return Ok(true);
+        }
+        if key == KeyCode::Char('o') {
+            self.open_pr();
+            return Ok(true);
+        }
+        if matches!(self.overlay, Overlay::Help) {
+            self.overlay = Overlay::None;
+            return Ok(true);
+        }
+        let step = self.height.saturating_sub(2).max(1);
+        if !matches!(self.overlay, Overlay::None) {
+            let (cursor, last, close) = match &mut self.overlay {
+                Overlay::Files(i) => (i, self.page.files.len().saturating_sub(1), 'f'),
+                Overlay::Reviews(i) => (i, self.reviews.items().len().saturating_sub(1), 'c'),
+                Overlay::Checks(i) => (i, self.checks.items().len().saturating_sub(1), 'i'),
+                _ => return Ok(true),
+            };
+            let pos = *cursor;
+            match key {
+                KeyCode::Char('q') | KeyCode::Esc => self.overlay = Overlay::None,
+                KeyCode::Char(c) if c == close => self.overlay = Overlay::None,
+                KeyCode::Enter => {
+                    if matches!(self.overlay, Overlay::Reviews(_)) {
+                        if let Some(i) = self.thread_order().get(pos) {
+                            self.jump_thread(*i);
+                        }
+                    } else if matches!(self.overlay, Overlay::Files(_))
+                        && let Some(file) = self.page.files.get(pos)
+                    {
+                        self.top = file.row;
+                        self.thread_focus = None;
+                        self.jump_to_diff = false;
+                    }
+                    self.overlay = Overlay::None;
+                }
+                KeyCode::Down | KeyCode::Char('j') => *cursor = (pos + 1).min(last),
+                KeyCode::Up | KeyCode::Char('k') => *cursor = pos.saturating_sub(1),
+                KeyCode::PageUp => *cursor = pos.saturating_sub(step),
+                KeyCode::PageDown => *cursor = (pos + step).min(last),
+                KeyCode::Home | KeyCode::Char('g') => *cursor = 0,
+                KeyCode::End | KeyCode::Char('G') => *cursor = last,
+                _ => {}
+            }
+            return Ok(true);
+        }
+        if self.diagrams.key(key, self.top) {
+            return Ok(true);
+        }
+        self.jump_to_diff = false;
+        if !matches!(key, KeyCode::Char('u' | 'U')) {
+            self.thread_focus = None;
+        }
+        match key {
+            KeyCode::Char('f') if !self.page.files.is_empty() => {
+                self.overlay = Overlay::Files(
+                    self.page
+                        .files
+                        .iter()
+                        .rposition(|file| file.row <= self.top)
+                        .unwrap_or_default(),
+                );
+            }
+            KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
+            KeyCode::Char('?') => self.overlay = Overlay::Help,
+            KeyCode::Char('c') => self.overlay = Overlay::Reviews(0),
+            KeyCode::Char('i') => self.overlay = Overlay::Checks(0),
+            KeyCode::Char('u' | 'U') => self.next_unresolved(key == KeyCode::Char('U')),
+            KeyCode::Char('l' | 'e') if !matches!(self.details, Load::Ready(_)) => {
+                self.notice = Some("PR details required. Press r to retry.".to_owned());
+            }
+            KeyCode::Char('l') => {
+                if let Some(pr) = self.prs.get(self.selected) {
+                    self.overlay = Overlay::Edit(Box::new(Edit::labels(pr, self.demo)));
+                }
+            }
+            KeyCode::Char('e') => self.wants_editor = true,
+            KeyCode::Down | KeyCode::Char('j') => self.top = self.top.saturating_add(1),
+            KeyCode::Up | KeyCode::Char('k') => self.top = self.top.saturating_sub(1),
+            KeyCode::PageDown | KeyCode::Char(' ') => self.top = self.top.saturating_add(step),
+            KeyCode::PageUp | KeyCode::Char('b') => self.top = self.top.saturating_sub(step),
+            KeyCode::Home | KeyCode::Char('g') => self.top = 0,
+            KeyCode::End | KeyCode::Char('G') => self.top = usize::MAX,
+            KeyCode::Char('d') => {
+                if self.top >= self.page.changes
+                    || (self.top > 0 && self.top + self.height >= self.page.rows.len())
+                {
+                    self.top = 0;
+                } else {
+                    self.top = self.page.changes;
+                    self.jump_to_diff = true;
+                }
+            }
+            KeyCode::Char('n') => {
+                if let Some(file) = self.page.files.iter().find(|f| f.row > self.top) {
+                    self.top = file.row;
+                }
+            }
+            KeyCode::Char('p') => {
+                self.top = self
+                    .page
+                    .files
+                    .iter()
+                    .rev()
+                    .find(|f| f.row < self.top)
+                    .map(|f| f.row)
+                    .unwrap_or(0)
+            }
+            KeyCode::Char('r') => self.load(self.selected)?,
+            KeyCode::Char(']') | KeyCode::Right if self.prs.len() > 1 => {
+                self.load((self.selected + 1) % self.prs.len())?
+            }
+            KeyCode::Char('[') | KeyCode::Left if self.prs.len() > 1 => {
+                self.load((self.selected + self.prs.len() - 1) % self.prs.len())?
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    fn title(&self) -> String {
+        if let Load::Ready(info) = &self.details {
+            let text = crate::page::clean(&info.title);
+            if !text.trim().is_empty() {
+                return text.trim().chars().take(128).collect();
+            }
+        }
+        self.prs
+            .get(self.selected)
+            .map_or_else(|| "Begira".into(), ToString::to_string)
+    }
+
+    fn run(&mut self, terminal: &mut DefaultTerminal, inbox: Option<Inbox>) -> Result<()> {
+        let mut dirty = true;
+        let mut previous = String::new();
+        loop {
+            if self.wants_editor {
+                self.editor(terminal)?;
+                previous.clear();
+                dirty = true;
+            }
+            if !matches!(self.overlay, Overlay::Edit(_))
+                && let Some(socket) = &inbox
+            {
+                dirty |= self.receive(socket.receive()?)?;
+            }
+            dirty |= self.update();
+            if dirty {
+                let title = self.title();
+                if title != previous {
+                    execute!(io::stdout(), SetTitle(&title))?;
+                    previous = title;
+                }
+                terminal.draw(|frame| self.draw(frame))?;
+                dirty = false;
+            }
+            let loading = self.browser.is_some()
+                || self.diagrams.pending()
+                || matches!(self.details, Load::Loading(_))
+                || matches!(self.patch, Load::Loading(_))
+                || matches!(self.reviews, Load::Loading(_))
+                || matches!(self.checks, Load::Loading(_))
+                || matches!(&self.overlay,Overlay::Edit(p) if p.pending());
+            if !loading && inbox.is_none() && self.next_check.is_none()
+                || event::poll(Duration::from_millis(if loading { 15 } else { 200 }))?
+            {
+                if !self.handle(event::read()?)? {
+                    break;
+                }
+                dirty = true;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Command runners often capture both streams without a terminal. The
+/// fixture can still use the real layout without reading keys or changing
+/// terminal state. Diagram subprocesses have their own bounded deadline.
+pub(crate) fn demo_preview(prs: Vec<Pr>) -> Result<()> {
+    let mut app = App::new(prs, true)?;
+    let width = 80;
+    app.reflow(width);
+    while app.diagrams.pending() {
+        std::thread::sleep(Duration::from_millis(10));
+        app.update();
+    }
+    app.reflow(width);
+    let mut out = io::stdout().lock();
+    writeln!(
+        out,
+        "Offline preview · Run begira demo in a terminal to interact.\n"
+    )?;
+    writeln!(out, "{}", app.page.header)?;
+    writeln!(out, "{}", app.status(width))?;
+    for row in &app.page.rows {
+        writeln!(out, "{row}")?;
+    }
+    Ok(())
+}
+
+struct Mouse;
+impl Drop for Mouse {
+    fn drop(&mut self) {
+        drop(execute!(io::stdout(), DisableMouseCapture, SetTitle("")));
+    }
+}
+
+pub(crate) fn run(prs: Vec<Pr>, inbox: Option<Inbox>, demo: bool) -> Result<()> {
+    let mut app = App::new(prs, demo)?;
+    ratatui::run(|terminal| {
+        execute!(io::stdout(), EnableMouseCapture)?;
+        let _mouse = Mouse;
+        app.run(terminal, inbox)
+    })
+}
+
+#[cfg(test)]
+mod tests;

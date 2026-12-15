@@ -1,0 +1,6 @@
+[{"data":{"repository":{"pullRequest":{"commits":{"nodes":[{"commit":{"oid":"demo","statusCheckRollup":{"contexts":{"totalCount":4,"nodes":[
+  {"__typename":"CheckRun","name":"Unit tests · Linux","status":"COMPLETED","conclusion":"SUCCESS"},
+  {"__typename":"CheckRun","name":"Unit tests · macOS","status":"IN_PROGRESS","conclusion":null},
+  {"__typename":"CheckRun","name":"Build release","status":"QUEUED","conclusion":null},
+  {"__typename":"StatusContext","context":"Lint","state":"SUCCESS"}
+]}}}}]}}}}}]
