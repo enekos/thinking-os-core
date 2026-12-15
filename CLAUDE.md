@@ -1,17 +1,15 @@
 # Working on thinking-os-core
 
 Engine only: `tools/` is the Rust graph pipeline (`sare`), watcher (`zaindu`)
-and viewer (`ikusi`). `artalde/` owns the agent UI and `begira/` owns the standalone
-GitHub PR reader and optional Rex listener.
+and viewer (`ikusi`). `begira/` owns the standalone GitHub PR reader and
+optional Rex listener.
 `skills/` holds linked agent workflows; `template/` is the new-wiki skeleton;
 `install.sh` builds, links skills and upgrades missing template files.
 
 ## Find the right entry point
 
 - CLI: `tools/src/bin/`; graph: `tools/src/sare/`; watcher: `tools/src/watch/`.
-- UI model/probes: `artalde/crates/artalde-core/`; UI: `artalde/crates/artalde/`.
 - Skill change: read its `SKILL.md` and only the relevant references.
-- Wiki UI configuration: read `template/artalde/AGENTS.md`.
 - Rust: read `template/concepts/rust-style-guide.md`; public types/API also
   `rust-type-driven-design.md`; concurrency also
   `rust-resource-and-concurrency-patterns.md`; tests/bug fixes also
@@ -20,10 +18,9 @@ GitHub PR reader and optional Rex listener.
 ## Commands
 
 `make help` lists targets. Check the Rust workspace you changed.
-`make check-tools` runs tools lint and tests; `make check-artalde`
-runs UI formatting, lint and tests. `make check-begira` covers the PR reader.
-`make check` runs all three. `make test-tools`
-is the quick offline suite. `make e2e` includes live GitHub reads.
+`make check-tools` runs tools lint and tests. `make check-begira` covers the
+PR reader. `make check` runs both. `make test-tools` is the quick offline
+suite. `make e2e` includes live GitHub reads.
 
 ## Bound the work
 

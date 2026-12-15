@@ -58,28 +58,6 @@ jobs:
       - run: make lint-begira test-begira
       - run: bash -n begira/install-macos.sh
 
-  artalde:
-    # eframe needs a desktop target; artalde's terminal actions are macOS-only.
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # Ghostty's emulator, built by artalde-vt.
-          submodules: true
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.16.0
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: artalde
-      - run: cargo fmt --manifest-path artalde/Cargo.toml --all --check
-      - run: cargo clippy --manifest-path artalde/Cargo.toml --workspace --all-targets -- -D warnings
-      - run: cargo test --manifest-path artalde/Cargo.toml --workspace
-
   installer:
     strategy:
       fail-fast: false

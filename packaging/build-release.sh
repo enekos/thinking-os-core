@@ -59,9 +59,6 @@ for tool in sare zaindu ikusi; do
   [ -x "$binary" ] || { printf 'build-release.sh: missing %s; cargo build --release --locked --manifest-path tools/Cargo.toml\n' "$binary" >&2; exit 1; }
   cp "$binary" "$STAGING/bin/$tool"
 done
-binary="$ROOT/artalde/target/release/artalde"
-[ -x "$binary" ] || { printf 'build-release.sh: missing %s; cargo build --release --locked --manifest-path artalde/Cargo.toml --package artalde\n' "$binary" >&2; exit 1; }
-cp "$binary" "$STAGING/bin/artalde"
 
 cp "$ROOT/packaging/thinking-os.sh" "$STAGING/bin/thinking-os"
 cp "$ROOT/install.sh" "$STAGING/"

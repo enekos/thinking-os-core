@@ -18,7 +18,7 @@ the distribution version; the Rust crates retain their own package versions.
    ```
 
 The `release` workflow checks the tag, runs the offline installer test, builds
-locked release binaries on Ubuntu 22.04 and macOS 15, smoke-tests all four
+locked release binaries on Ubuntu 22.04 and macOS 15, smoke-tests all three
 tools, and uploads one complete archive per target. It then publishes the
 archives, `SHA256SUMS`, and the standalone `install.sh` to GitHub Releases.
 
@@ -26,7 +26,7 @@ The supported targets are:
 
 | Target | Archive contents |
 |---|---|
-| `x86_64-unknown-linux-gnu` | `sare`, `zaindu`, `ikusi`, `artalde`, skills, template, deploy files |
+| `x86_64-unknown-linux-gnu` | `sare`, `zaindu`, `ikusi`, skills, template, deploy files |
 | `aarch64-apple-darwin` | The same complete bundle for Apple Silicon |
 
 Run the workflow manually with **Run workflow** to produce downloadable build

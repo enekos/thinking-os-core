@@ -37,7 +37,7 @@ thinking-os — manage the installed thinking-os-core release
   thinking-os update --check            report versions without changing anything
   thinking-os version [--check]         print the installed (and latest) version
 
-Update uses the wiki, skills, timer, and artalde choices saved by install.sh.
+Update uses the wiki, skills directory, and timer settings saved by install.sh.
 EOF
 }
 
