@@ -13,8 +13,14 @@ their controls. Click a file, review or timeline row to open it. Click
 
 ## Standalone
 
-Use a Unix terminal, Rust 1.89 or newer and GitHub CLI authenticated with
-`gh auth login`. From the root of thinking-os-core, run
+Use a Unix terminal and GitHub CLI authenticated with `gh auth login`.
+Download the `begira-` archive for Linux x86_64 or macOS Apple Silicon from
+[GitHub Releases](https://github.com/enekos/thinking-os-core/releases/latest).
+Verify its SHA-256 against `SHA256SUMS`, unpack it and run `./begira demo`
+from the extracted directory. You can copy `begira` to a directory on your
+`PATH`. The optional Rex listener has its own setup.
+
+To build from source, use Rust 1.89 or newer. From the root of thinking-os-core, run
 
 ```sh
 cargo install --locked --path begira
@@ -32,8 +38,14 @@ a terminal pane to use keyboard and mouse controls.
 For real PRs, Begira reads
 GitHub metadata, reviews, CI and patch data independently through your
 `gh` account. Opening a PR never changes it. Begira asks for confirmation
-before merging, sending review requests, resolving or reopening threads, or
-publishing approvals, labels or description changes.
+before changing draft status, merging, sending review requests, resolving or
+reopening threads, or publishing approvals, labels or description changes.
+
+In the PR reader, click the **Open** or **Draft** badge or press `D`.
+Press `y` to confirm or Esc to cancel. Begira checks the PR status and head
+commit again before making the change. Draft PRs cannot merge. Marking a PR
+ready for review can notify reviewers. This leaves pending review comments
+alone. Closed and merged PRs cannot switch draft status.
 
 | Key | Action |
 | --- | --- |
@@ -44,6 +56,7 @@ publishing approvals, labels or description changes.
 | `o` or click the PR number | Open this PR in the browser |
 | Click a diff line | Write a private inline comment and start or extend a pending review |
 | `R` | Preview and submit your pending review from the reader or comments list |
+| `D` or click Open / Draft | Convert to draft or mark ready for review |
 | `M` | Merge the current PR or see what is blocking it |
 | `m` | Expand a Mermaid diagram in the description or draft preview |
 | `f` | Pick a file with arrows or `j` / `k`, then Enter |

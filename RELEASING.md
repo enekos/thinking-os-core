@@ -18,11 +18,14 @@ the distribution version; the Rust crates retain their own package versions.
    ```
 
 The `release` workflow checks the tag, runs the offline installer test, builds
-locked release binaries on Ubuntu 22.04 and macOS 15, smoke-tests all three
-tools, and uploads one complete archive per target. It then publishes the
+locked release binaries on Ubuntu 22.04 and macOS 15, smoke-tests the tools,
+and uploads a core bundle and a separate Begira archive per target. It then publishes the
 archives, `SHA256SUMS`, and the standalone `install.sh` to GitHub Releases.
 
-The supported targets are:
+Each Begira archive contains the standalone executable, README and release
+metadata. The wiki installer leaves Begira and its optional Rex listener alone.
+
+The supported core targets are:
 
 | Target | Archive contents |
 |---|---|
@@ -42,6 +45,9 @@ curl -fsSL "https://github.com/enekos/thinking-os-core/releases/download/v$(cat 
 thinking-os version
 thinking-os update --check
 ```
+
+Verify the separate Begira download against `SHA256SUMS`, unpack it and run
+`./begira --version` and `./begira demo` inside its directory.
 
 Also run `packaging/test-install.sh` locally. It uses fixture archives and fake
 GitHub/tool commands; it does not contact GitHub or require Rust.

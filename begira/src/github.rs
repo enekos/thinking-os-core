@@ -2,6 +2,7 @@ use std::collections::HashSet;
 pub(crate) mod checks;
 pub(crate) mod draft;
 pub(crate) mod merge;
+pub(crate) mod readiness;
 pub(crate) mod reviews;
 pub(crate) mod timeline;
 use serde_json::{Value, json};
@@ -275,6 +276,7 @@ pub(crate) fn pages(raw: &str) -> Result<Vec<Value>> {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct Details {
+    pub(crate) node_id: Option<String>,
     pub(crate) title: String,
     pub(crate) body: Option<String>,
     pub(crate) state: String,

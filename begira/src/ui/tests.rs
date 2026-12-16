@@ -1054,3 +1054,66 @@ fn wrapped_context_click_keeps_coordinates_and_cancel_is_private() -> Result<()>
     assert!(render(&mut app, 48, 14)?.contains("Click a diff line"));
     Ok(())
 }
+
+#[test]
+fn readiness_badge_and_key_confirm_both_directions_without_moving_the_reader() -> Result<()> {
+    let mut app = demo()?;
+    render(&mut app, 58, 15)?;
+    press(&mut app, KeyCode::Char('d'))?;
+    let screen = render(&mut app, 58, 15)?;
+    let top = app.top;
+    click_text(&mut app, &screen, "Open")?;
+    press(&mut app, KeyCode::Enter)?;
+    let prompt = render(&mut app, 58, 15)?;
+    assert!(
+        prompt.contains("Convert to draft?") && prompt.contains("acme/harbor#182"),
+        "{prompt}"
+    );
+    press(&mut app, KeyCode::Esc)?;
+    assert!(render(&mut app, 58, 15)?.contains("M Merge"));
+    press(&mut app, KeyCode::Char('D'))?;
+    press(&mut app, KeyCode::Char('y'))?;
+    let draft = render(&mut app, 58, 15)?;
+    assert!(
+        draft.lines().next().is_some_and(|s| s.contains("Draft")) && !draft.contains("M Merge"),
+        "{draft}"
+    );
+    assert_eq!(app.top, top);
+    click_text(&mut app, &draft, "Draft")?;
+    let ready = render(&mut app, 58, 15)?;
+    assert!(ready.contains("Ready for review?"), "{ready}");
+    press(&mut app, KeyCode::Char('n'))?;
+    assert!(matches!(&app.data.details, Load::Ready(info) if info.draft));
+    press(&mut app, KeyCode::Char('D'))?;
+    click_text(&mut app, &ready, "y confirm")?;
+    let open = render(&mut app, 58, 15)?;
+    assert!(
+        open.lines().next().is_some_and(|s| s.contains("Open")) && open.contains("M Merge"),
+        "{open}"
+    );
+    assert_eq!(app.top, top);
+    Ok(())
+}
+
+#[test]
+fn readiness_is_unavailable_for_closed_merged_or_missing_prs() -> Result<()> {
+    let mut app = demo()?;
+    for (state, merged) in [("closed", false), ("open", true)] {
+        if let Load::Ready(info) = &mut app.data.details {
+            info.state = state.into();
+            info.merged = merged;
+        }
+        press(&mut app, KeyCode::Char('D'))?;
+        assert!(matches!(app.overlay, Overlay::None));
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|s| s.contains("open PRs"))
+        );
+    }
+    app.data.details = Load::Error("unavailable".into());
+    press(&mut app, KeyCode::Char('D'))?;
+    assert!(matches!(app.overlay, Overlay::None));
+    assert!(app.notice.is_some());
+    Ok(())
+}

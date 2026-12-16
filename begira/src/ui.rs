@@ -376,6 +376,19 @@ impl App {
         if self.diagrams.draw(frame, width, margin, &mut self.targets) {
             return;
         }
+        if matches!(self.overlay, Overlay::None)
+            && matches!(&self.data.details, Load::Ready(info) if info.state == "open" && !info.merged)
+            && self.page.header.spans.len() > 1
+            && let Some(badge) = self.page.header.spans.last()
+            && self.page.header.width() == usize::from(width)
+        {
+            self.targets.key(
+                row(0),
+                usize::from(width) - badge.width(),
+                badge.width(),
+                KeyCode::Char('D'),
+            );
+        }
         if matches!(
             self.overlay,
             Overlay::Checks(_) | Overlay::Reviews(_) | Overlay::Edit(_)
@@ -544,11 +557,11 @@ impl App {
             self.targets.bind(area, Click::Key(KeyCode::Esc));
             let popup = area.centered(
                 ratatui::layout::Constraint::Max(47),
-                ratatui::layout::Constraint::Max(25),
+                ratatui::layout::Constraint::Max(26),
             );
             frame.render_widget(Clear, popup);
             frame.render_widget(Paragraph::new(
-                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  t           Timeline and review requests\n  a           Approve PR (also in reviews)\n  M           Merge or see blockers\n  u U         Next / previous unresolved\n  x           Resolve / reopen thread\n  Click line  Start or add to review\n  R           Submit pending review\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
+                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  t           Timeline and review requests\n  a           Approve PR (also in reviews)\n  D           Draft / ready for review\n  M           Merge or see blockers\n  u U         Next / previous unresolved\n  x           Resolve / reopen thread\n  Click line  Start or add to review\n  R           Submit pending review\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
                 .wrap(Wrap{trim:false}).style(Style::new().fg(INK).bg(PANEL))
                 .block(Block::bordered().title(" Begira · Shortcuts ").border_style(Style::new().fg(BLUE))),popup);
         }
@@ -795,6 +808,10 @@ impl App {
         }
         if key == KeyCode::Char('R') {
             self.finish_review();
+            return Ok(true);
+        }
+        if key == KeyCode::Char('D') {
+            self.change_readiness();
             return Ok(true);
         }
         if key == KeyCode::Char('M') {
