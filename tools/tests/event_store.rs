@@ -232,7 +232,13 @@ fn incomplete_pr_read_keeps_empty_seed_and_raw_projection() {
     )
     .unwrap();
     wiki.poll(fixture);
-    let before = fs::read(wiki.0.join("graph/raw/watch.json")).unwrap();
+    let before = os::kg::load_raw(
+        &os::kg::Paths {
+            root: wiki.0.clone(),
+        },
+        "watch",
+    )
+    .unwrap();
     fs::write(
         &file,
         r#"{"data":{"open":{"nodes":[]},"linear":{"nodes":[]}}}"#,
@@ -245,7 +251,13 @@ fn incomplete_pr_read_keeps_empty_seed_and_raw_projection() {
             .is_empty()
     );
     assert_eq!(
-        fs::read(wiki.0.join("graph/raw/watch.json")).unwrap(),
+        os::kg::load_raw(
+            &os::kg::Paths {
+                root: wiki.0.clone()
+            },
+            "watch"
+        )
+        .unwrap(),
         before
     );
     assert_eq!(wiki.poll(AFTER)["seeded"], false);

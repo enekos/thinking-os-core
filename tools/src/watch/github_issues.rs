@@ -183,7 +183,11 @@ pub fn diff(prev: &Snapshot, curr: &Snapshot) -> Vec<Event> {
 
 pub fn annotate_merges(events: &mut [Event], snap: &Snapshot) {
     for event in events.iter_mut().filter(|e| e.kind == Kind::Merged) {
-        for issue in snap.github_issues.values().filter(|i| i.prs.contains(&event.subject)) {
+        for issue in snap
+            .github_issues
+            .values()
+            .filter(|i| i.prs.contains(&event.subject))
+        {
             event.issues.push(IssueLink {
                 id: issue.id.clone(),
                 evidence: Evidence::GithubReference,
@@ -265,7 +269,7 @@ pub fn graph(
 }
 
 /// Keep the previous complete graph if a remote read fails.
-pub fn extract(paths: &Paths, ont: &Ontology) -> crate::sare::extract::Pull {
+pub fn extract(paths: &Paths, ont: &Ontology) -> kg::store::Result<crate::sare::extract::Pull> {
     let result = paths
         .me()
         .ok_or_else(|| "set me.github in os.yaml".to_string())
@@ -274,26 +278,17 @@ pub fn extract(paths: &Paths, ont: &Ontology) -> crate::sare::extract::Pull {
         Ok((login, raw)) => {
             let issues = parse(&raw, &login);
             let (nodes, edges) = graph(&issues, &login, ont);
-            let problems = kg::dump_raw(paths, "github-issues", &nodes, &edges)
-                .err()
-                .map(|e| format!("github-issues: {e}"))
-                .into_iter()
-                .collect();
-            crate::sare::extract::Pull {
+            kg::dump_raw(paths, "github-issues", &nodes, &edges)?;
+            Ok(crate::sare::extract::Pull {
                 nodes,
                 edges,
-                problems,
-            }
+                problems: Vec::new(),
+            })
         }
-        Err(error) => {
-            let previous = kg::load_raw(paths, "github-issues");
-            crate::sare::extract::Pull {
-                nodes: previous.nodes,
-                edges: previous.edges,
-                problems: vec![format!(
-                    "github-issues: {error}; retained previous snapshot"
-                )],
-            }
-        }
+        Err(error) => crate::sare::extract::retained(
+            paths,
+            "github-issues",
+            vec![format!("github-issues: {error}")],
+        ),
     }
 }

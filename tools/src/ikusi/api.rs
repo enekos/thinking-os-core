@@ -33,24 +33,33 @@ pub struct Live {
 }
 
 impl Live {
-    pub fn new(paths: Paths, ont: Ontology) -> Live {
-        let store = Store::load(&paths, &ont);
+    pub fn new(paths: Paths, ont: Ontology) -> crate::kg::store::Result<Live> {
+        let store = Store::load(&paths, &ont)?;
         let snapshot = Arc::new(Snapshot::new(store));
-        Live { paths, ont, snapshot: RwLock::new(snapshot) }
+        Ok(Live {
+            paths,
+            ont,
+            snapshot: RwLock::new(snapshot),
+        })
     }
 
     pub fn current(&self) -> Arc<Snapshot> {
-        {
-            let held = self.snapshot.read().unwrap();
-            if !held.store.is_stale(&self.paths) {
-                return held.clone();
+        let current = Arc::clone(&self.snapshot.read().unwrap());
+        if !current.store.is_stale(&self.paths) {
+            return current;
+        }
+        let store = match Store::load(&self.paths, &self.ont) {
+            Ok(store) => store,
+            Err(e) => {
+                eprintln!("ikusi: keeping previous graph: {e}");
+                return current;
             }
-        }
+        };
         let mut held = self.snapshot.write().unwrap();
-        if held.store.is_stale(&self.paths) {
-            *held = Arc::new(Snapshot::new(Store::load(&self.paths, &self.ont)));
+        if Arc::ptr_eq(&held, &current) {
+            *held = Arc::new(Snapshot::new(store));
         }
-        held.clone()
+        Arc::clone(&held)
     }
 }
 

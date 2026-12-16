@@ -1,4 +1,4 @@
-use crate::kg::{self, Edge, Node, Ontology, Paths};
+use crate::kg::{self, Edge, Node, Ontology, Paths, store};
 use crate::sare::{Counter, Ordered};
 use std::collections::HashMap;
 
@@ -47,24 +47,22 @@ fn key_of(e: &Edge) -> String {
     format!("{}\t{}\t{}", e.src, e.rel, e.dst)
 }
 
-pub fn fuse(paths: &Paths, ont: &Ontology) -> Fused {
+pub fn fuse(paths: &Paths, ont: &Ontology) -> store::Result<Fused> {
+    let services = kg::claims::Claims::load(paths)?.services;
+    let mut db = store::writer(paths)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut nodes: Ordered<Node> = Ordered::new();
     let mut edges: Ordered<Edge> = Ordered::new();
     let mut rejected: Vec<(Edge, String)> = Vec::new();
 
-    for row in kg::read_tsv(&paths.graph().join("services.tsv")) {
-        let id = kg::get(&row, "id").to_string();
-        let mut n = Node::new(&id, "service");
-        n.title = kg::get(&row, "title").to_string();
-        n.summary = kg::get(&row, "summary").to_string();
-        nodes.insert(&id, n);
+    for service in services {
+        let id = service.id.clone();
+        nodes.insert(&id, service);
     }
-
     for name in SOURCES {
-        let raw = kg::load_raw(paths, name);
-        for n in raw.nodes {
+        let raw = store::source(&tx, name)?;
+        for mut n in raw.nodes {
             let id = ont.canon(&n.id);
-            let mut n = n.clone();
             n.id = id.clone();
             match nodes.get_mut(&id) {
                 Some(cur) => {
@@ -78,8 +76,7 @@ pub fn fuse(paths: &Paths, ont: &Ontology) -> Fused {
                 None => nodes.insert(&id, n),
             }
         }
-        for e in raw.edges {
-            let mut e = e.clone();
+        for mut e in raw.edges {
             e.src = ont.canon(&e.src);
             e.dst = ont.canon(&e.dst);
             if e.conf == 0.0 {
@@ -180,59 +177,13 @@ pub fn fuse(paths: &Paths, ont: &Ontology) -> Fused {
         }
     }
 
-    Fused { nodes, edges: ok, rejected }
-}
-
-/// Provenances whose edges the wiki itself asserts. Everything else mirrors
-/// GitHub or git, which keep their own history.
-const WIKI_PROVS: [&str; 2] = ["page", "legacy"];
-
-/// A node is the wiki's own when a page in this repo backs it.
-fn is_wiki_node(n: &Node) -> bool {
-    n.path.ends_with(".md") && !n.path.starts_with('/')
-}
-
-fn node_rows<'a>(nodes: impl Iterator<Item = &'a Node>) -> Vec<Vec<String>> {
-    let mut rows: Vec<Vec<String>> = nodes.map(|n| n.row()).collect();
-    rows.sort_by(|a, b| a[1].cmp(&b[1]).then(a[0].cmp(&b[0])));
-    rows
-}
-
-fn edge_rows<'a>(edges: impl Iterator<Item = &'a Edge>) -> Vec<Vec<String>> {
-    let mut rows: Vec<Vec<String>> = edges.map(|e| e.row()).collect();
-    rows.sort_by(|a, b| a[1].cmp(&b[1]).then(a[0].cmp(&b[0])).then(a[2].cmp(&b[2])));
-    rows
-}
-
-/// Writes the full graph (gitignored — most of it mirrors GitHub and
-/// churned thousands of diff lines per build) and the wiki's own projection,
-/// which is tracked and only moves when a page does.
-pub fn write(paths: &Paths, fused: &Fused) -> std::io::Result<()> {
-    kg::write_tsv(&paths.nodes_tsv(), &kg::NODE_COLS, &node_rows(fused.nodes.values()))?;
-    kg::write_tsv(&paths.edges_tsv(), &kg::EDGE_COLS, &edge_rows(fused.edges.values()))?;
-    kg::write_tsv(
-        &paths.wiki_nodes_tsv(),
-        &kg::NODE_COLS,
-        &node_rows(fused.nodes.values().filter(|n| is_wiki_node(n))),
-    )?;
-    kg::write_tsv(
-        &paths.wiki_edges_tsv(),
-        &kg::EDGE_COLS,
-        &edge_rows(fused.edges.values().filter(|e| WIKI_PROVS.contains(&e.prov.as_str()))),
-    )?;
-
-    let mut cols: Vec<&str> = kg::EDGE_COLS.to_vec();
-    cols.push("reason");
-    let rows_r: Vec<Vec<String>> = fused
-        .rejected
-        .iter()
-        .map(|(e, why)| {
-            let mut row = e.row();
-            row.push(why.clone());
-            row
-        })
-        .collect();
-    kg::write_tsv(&paths.raw().join("rejected.tsv"), &cols, &rows_r)
+    store::publish(&tx, nodes.values(), ok.values(), &rejected)?;
+    tx.commit()?;
+    Ok(Fused {
+        nodes,
+        edges: ok,
+        rejected,
+    })
 }
 
 pub fn report(ont: &Ontology, fused: &Fused, strict: bool) -> i32 {

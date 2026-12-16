@@ -6,11 +6,17 @@ files, links and rebuilds.
 - **Pages are nodes** — `projects/`, `tasks/`, `attempts/`, `tests/`,
   `concepts/`, `decisions/`, `people/`, `sources/`, `briefings/`. Markdown with
   YAML frontmatter.
-- **Edges are typed** — `edges:` in frontmatter, validated against
+- **Edges are typed** — maintained in `graph/claims.sqlite3` and validated against
   `graph/ontology.yaml`. Git repos, bounded commit/path history and GitHub PRs/assigned Issues
   join the graph automatically.
 - **Views are generated** — `index.md`, `graph/views/{work,projects,health}.md`.
   Never edit them; edit a page and run `sare build pages`.
+
+Use `sare edge list PAGE` to inspect authored relationships. Add or remove one
+with `sare edge add PAGE REL TARGET` or `sare edge remove PAGE REL TARGET`.
+Commit `graph/claims.sqlite3` alongside your page changes. Run `sare build pages`
+to update the private `graph/graph.sqlite3` and regenerate reports. Use
+`sare build local` when changing task, attempt or test references.
 
 ## Daily use (in Claude Code, from this directory)
 

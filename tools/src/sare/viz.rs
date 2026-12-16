@@ -295,14 +295,25 @@ pub fn render_dot(scene: &Scene) -> String {
 }
 
 pub fn run(paths: &Paths, out: Option<&str>, dot: bool, iterations: usize) -> i32 {
-    let graph = Graph::load(paths);
+    let Some(out) = out else {
+        eprintln!(
+            "sare: use ikusi to explore the graph or specify --out FILE for an explicit export"
+        );
+        return 1;
+    };
+    let graph = match Graph::load(paths) {
+        Ok(graph) => graph,
+        Err(e) => {
+            eprintln!("sare: {e}");
+            return 1;
+        }
+    };
     if graph.nodes.is_empty() {
         eprintln!("sare: no graph yet — run `sare build` first");
         return 1;
     }
     let scene = build(&graph, iterations);
-    let default = if dot { "graph/views/graph.dot" } else { "graph/views/graph.html" };
-    let target = paths.root.join(out.unwrap_or(default));
+    let target = paths.root.join(out);
     let body = if dot { render_dot(&scene) } else { super::viz_html::render(&scene) };
     match crate::kg::write_atomic(&target, body.as_bytes()) {
         Ok(()) => {

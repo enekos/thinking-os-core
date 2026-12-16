@@ -4,7 +4,6 @@ summary: "one concise description of the approach that did not survive"
 type: attempt
 status: rejected
 updated: YYYY-MM-DD
-task: example-task
 rejection: "the concrete reason this approach was rejected or abandoned"
 ---
 

@@ -1,6 +1,6 @@
 # thinking-os ontology — stage 3 of the graph-engineering pipeline.
 #
-# This file is the schema. Nothing enters graph/edges.tsv that does not validate
+# This file is the schema. Nothing enters the SQLite edges table that does not validate
 # against it. Extraction (stage 4-6) is constrained by these types; fusion
 # (stage 8) rejects edges whose endpoints have incompatible types.
 #
@@ -42,8 +42,8 @@ nodes:
     identity: >
       One bounded coding objective. `project` places it in a project and
       `commits` names immutable full or abbreviated commit SHAs that implement it.
-      An optional `exemplar:` block nominates the code as a reference example;
-      the nomination only becomes an EXEMPLIFIES edge once it clears the gate.
+      Optional concepts and why claims nominate a reference example.
+      The nomination only becomes an EXEMPLIFIES edge once it clears the gate.
 
   attempt:
     owner: wiki
@@ -214,7 +214,7 @@ relations:
     card: many-to-many
     doc: >
       The task's code is a reference example of the concept's pattern. Never
-      declared in `edges:`: sare emits it only when the task is done, every
+      declared directly. Sare emits it only when the task is done, every
       named commit is on the default branch, a passing test ran at a commit
       that contains them all, and the change touches few enough paths to read.
 
@@ -371,7 +371,7 @@ relations:
 provenance:
   page:
     conf: 1.0
-    doc: "Declared in a page's `edges:` frontmatter. Curator intent."
+    doc: "Authored in graph/claims.sqlite3."
   github:
     conf: 1.0
     doc: "Projected from the gh CLI. Authoritative for PRs."
@@ -383,7 +383,7 @@ provenance:
     doc: "Read from a local repo — remote, branch, last commit date."
   legacy:
     conf: 0.5
-    doc: "An untyped `links:` entry. MENTIONS only."
+    doc: "A migrated untyped link. MENTIONS only."
 
 # ---------------------------------------------------------------------------
 # FUSION (stage 8)
@@ -396,7 +396,7 @@ fusion:
   # On conflict between two edges with the same (src, rel, dst):
   #   keep the higher conf; on a tie keep the more recent `since`;
   #   record the loser's prov in the evidence field. Merges stay reversible
-  #   because wiki-edges.tsv is in git.
+  #   because graph/claims.sqlite3 is in Git.
   conflict_policy: higher-conf-then-newer
 
 # ---------------------------------------------------------------------------

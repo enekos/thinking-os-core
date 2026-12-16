@@ -73,7 +73,7 @@ _Last synthesised: YYYY-MM-DD — older entries folded into weekly digests below
 For each `projects/*.md` page in scope:
 
 - **Recent log**: cap at the **last 3 bullets**. Older bullets fold into a one-line `Earlier: …` summary at the bottom of the section, or drop entirely if (a) the same fact is now visible in Current state, or (b) git log already shows the work. Bias toward (b) — git is authoritative.
-- **Open questions**: any question whose `DECIDES`/`AFFECTS` edge points at an existing decision page (`grep -P '\tDECIDES\t' ~/thinking-os/graph/wiki-edges.tsv`) → resolved, drop it (don't bother with a "Resolved" sub-list — the decision page is the record). Any question older than 30 days with no linked decision → flag in the proposal as a candidate for either resolution or removal.
+- **Open questions**: any question whose `DECIDES`/`AFFECTS` edge points at an existing decision page (`sare why <project>`) → resolved, drop it (don't bother with a "Resolved" sub-list — the decision page is the record). Any question older than 30 days with no linked decision → flag in the proposal as a candidate for either resolution or removal.
 - **Next up**: leave alone. Load-bearing for `/today` and is the user's curation, not noise.
 - **Current state**: rewrite ruthlessly if you find contradictions with newer Recent-log bullets or with git. Current state should describe *what is true right now*, not the history of how it got there. Cut hedges, dates, and meta-commentary.
 - **Frontmatter `updated:`**: bump to today's date if you changed anything substantive.
@@ -125,7 +125,7 @@ On "go":
 - `briefings/` — point-in-time snapshots. Compacting them destroys the "what did I know on day X" record.
 - `inbox/` — already ephemeral by design.
 - `CLAUDE.md`, `README.md` — schema, not signal.
-- `index.md`, `graph/` — generated output. Compacting it is pointless: the next `/graph build` overwrites it.
+- Leave `index.md` and `graph/` alone. SQLite owns relationships and history, and the engine generates the reports.
 - `concepts/` and `decisions/` page bodies — they're already curated; if one of those gets bloated, that's a `/lint` finding, not a synthesis target.
 - **Anything from the last 7 days** in any file. Recent context is still actively loaded by `/today`.
 

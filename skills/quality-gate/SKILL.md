@@ -110,9 +110,9 @@ UTC timestamp, status, and exit code. Never edit the underscore example.
   do not invent graph records.
 - If the change clears the exemplar rubric in the graph skill's
   `references/code-memory.md`, say so in the report and suggest the
-  `exemplar:` block. Do not add it during review: nominate after merge,
+  SQLite nomination. Do not add it during review: nominate after merge,
   naming the SHA that landed.
-- After recording valid pages, run `sare build local` and inspect graph errors.
+- Record the task and commit with `sare edge add TEST task TASK` and `sare edge add TEST commit SHA`. Commit `graph/claims.sqlite3` with the pages. Then run `sare build local` and inspect graph errors.
 
 ## 6. Report once, findings first
 

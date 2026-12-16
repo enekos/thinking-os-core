@@ -3,8 +3,6 @@ title: Rust resource and concurrency patterns
 summary: "Rust patterns for deterministic cleanup, structured task lifecycles, bounded actors, backpressure, cancellation, lock discipline, atomic protocols, and adversarial concurrency verification"
 type: concept
 updated: 2026-11-17
-edges:
-  - "APPLIES_TO sutegi"
 ---
 
 # Rust resource and concurrency patterns

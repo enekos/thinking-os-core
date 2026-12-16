@@ -1,12 +1,12 @@
 # thinking-os-core
 
 The engine behind a **thinking-os**: a personal knowledge graph an LLM keeps on
-your behalf. Pages are nodes, frontmatter edges are typed and validated against
+your behalf. Pages are nodes, relationships live in SQLite and are typed and validated against
 an ontology, git repos, bounded commit/path history, GitHub PRs, assigned GitHub Issues and (opt-in)
 Linear issues join the graph automatically, and Claude Code skills do the bookkeeping.
 
 This repo is the engine only. Your wiki is a separate git repo, created from
-`template/` on install and never touched by upgrades.
+`template/` on install. Read [SQLite migration](#sqlite-migration) before upgrading an older wiki.
 
 ## Layout
 
@@ -69,7 +69,7 @@ The update command remembers the wiki, skills directory, and timer
 settings from installation. Releases are unpacked under
 `~/.local/share/thinking-os-core/versions/` and activated through a `current`
 symlink; a failed download or checksum leaves the active release unchanged.
-Existing wiki pages are never overwritten. New template pages are added, while
+Existing page bodies are preserved. Legacy relationship fields move into SQLite. New template pages are added, while
 changes to `CLAUDE.md` and `graph/ontology.yaml` are reported for manual review.
 
 Then, from the wiki directory in Claude Code: `/today`, `/ingest <url>`,
@@ -93,6 +93,40 @@ The template `CLAUDE.md` points every session at the right page: Rust edits →
 the style guide, API/state design → the pattern guides, new apps → stack defaults,
 and code review → `/quality-gate`. On upgrade, `install.sh` adds any
 library page the wiki is missing and never overwrites one you already have.
+
+## SQLite migration
+
+`graph/claims.sqlite3` contains the wiki's authored relationships, service
+definitions, code references and nominations. Commit it with the corresponding
+pages. Git treats the file as binary. Coordinate concurrent edits and use
+`sare edge list PAGE` to inspect a page's inputs. Keep its relative path stable.
+If you rename a page, transfer its claims and update inbound references too.
+
+`graph/graph.sqlite3` is local. It stores source snapshots, publication revisions,
+validated `nodes` and `edges`, the `wiki_nodes` and `wiki_edges` views, `rejected`
+and `exemplars_held`. `sare build pages` retains cached git and remote inputs.
+A fresh checkout needs `sare build` to populate those inputs. The watcher keeps
+its private history separate. Back up these files using SQLite's backup API.
+
+For upgrades, back up the wiki and stop old writers. The installer runs
+`sare migrate` before the first poll. This imports services and source caches,
+commits declarations to SQLite, then removes only relationship fields from
+page headers. Rerunning the migration is safe. For a manual upgrade run
+`sare migrate` and `sare build pages`. Verify counts, then retire the legacy
+TSVs and raw files. Historical watcher files require a separate import.
+Neither builds nor queries fall back to text files.
+
+```sh
+sare edge add example-project DEPENDS_ON my-lib
+sare edge list example-project
+sare build pages
+sare why my-lib
+sare edge remove example-project DEPENDS_ON my-lib
+sare build pages
+```
+
+See the [graph workflow](skills/graph/SKILL.md) for reference fields and
+[code memory](skills/graph/references/code-memory.md) for exact-commit links.
 
 ## Event history
 

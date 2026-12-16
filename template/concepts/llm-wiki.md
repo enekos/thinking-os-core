@@ -3,8 +3,6 @@ title: LLM wiki
 summary: "the pattern this wiki runs on: the LLM files and links, the human reads and curates"
 type: concept
 updated: 2026-11-17
-edges:
-  - "APPLIES_TO example-project"
 ---
 
 # LLM wiki
@@ -18,7 +16,7 @@ A personal knowledge base the LLM maintains on the owner's behalf.
   never edited. Every page above it is a curated, lossy synthesis that can be
   re-derived.
 - **Typed edges, not prose links.** "Built on X" in a sentence is invisible to
-  a query; `DEPENDS_ON x` in frontmatter is a fact with a date and provenance.
+  a query; `DEPENDS_ON x` in SQLite is a fact with a date and provenance.
   The ontology rejects edges whose endpoints don't fit, so the graph stays a
   graph instead of a word cloud.
 - **Generated views, never hand-kept catalogs.** A catalog maintained by hand

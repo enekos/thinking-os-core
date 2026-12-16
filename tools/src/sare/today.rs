@@ -140,26 +140,14 @@ pub fn collect(paths: &Paths) -> Value {
             )
         })
         .collect();
-    let freshness: serde_json::Map<String, Value> =
-        ["pages", "git", "github", "github-issues", "linear", "watch"]
-            .into_iter()
-            .map(|name| {
-                #[derive(serde::Deserialize)]
-                struct Stamp {
-                    extracted_at: String,
-                }
-                let stamp = fs::File::open(paths.raw().join(format!("{name}.json")))
-                    .ok()
-                    .and_then(|file| {
-                        serde_json::from_reader::<_, Stamp>(std::io::BufReader::new(
-                            file.take(64 * 1024 * 1024),
-                        ))
-                        .ok()
-                    })
-                    .map(|stamp| stamp.extracted_at);
-                (name.to_string(), json!(stamp))
-            })
-            .collect();
+    let stamps = kg::store::freshness(paths).unwrap_or_else(|e| {
+        warnings.push(format!("cannot read graph freshness: {e}"));
+        Default::default()
+    });
+    let freshness: serde_json::Map<String, Value> = super::fuse::SOURCES
+        .into_iter()
+        .map(|name| (name.to_string(), json!(stamps.get(name))))
+        .collect();
     json!({"collected_at": crate::clock::stamp(), "root": paths.root,
         "source_freshness": freshness, "views": views, "active_projects": projects,
         "git": git, "proposals": proposals, "proposals_truncated": proposals_truncated, "proposal_window": "latest 30 inbox files, at most 100 items",

@@ -103,7 +103,13 @@ fn serve(root: Option<&str>, port: u16) -> i32 {
             return 1;
         }
     };
-    let live = api::Live::new(paths, ont);
+    let live = match api::Live::new(paths, ont) {
+        Ok(live) => live,
+        Err(e) => {
+            eprintln!("ikusi: cannot load graph: {e}");
+            return 1;
+        }
+    };
     {
         let snap = live.current();
         eprintln!(

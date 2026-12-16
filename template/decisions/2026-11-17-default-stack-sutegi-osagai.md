@@ -4,10 +4,6 @@ summary: "accepted: new apps start on sutegi (Rust, std-only) serving a SvelteKi
 type: decision
 status: accepted
 updated: 2026-11-17
-edges:
-  - "DECIDES stack-defaults"
-  - "AFFECTS sutegi"
-  - "AFFECTS osagai"
 ---
 
 # Default stack — sutegi server, SvelteKit + osagai UI

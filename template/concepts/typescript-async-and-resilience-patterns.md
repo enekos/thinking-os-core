@@ -3,8 +3,6 @@ title: TypeScript async and resilience patterns
 summary: "TypeScript patterns for structured cancellation, bounded fan-out, retry budgets, idempotent consumers, outboxes, stale responses, resource disposal, and deterministic failure-injection tests"
 type: concept
 updated: 2026-11-17
-edges:
-  - "APPLIES_TO osagai"
 ---
 
 # TypeScript async and resilience patterns

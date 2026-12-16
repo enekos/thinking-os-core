@@ -3,10 +3,6 @@ title: Augmented Coding Patterns
 summary: "Lexler's taxonomy of AI-augmented coding (51 patterns, 10 anti-patterns, 15 obstacles), mapped onto this wiki's scaffolding"
 type: concept
 updated: 2026-11-17
-sources:
-  - sources/2026-06-01-augmented-coding-patterns.md
-edges:
-  - "EVIDENCED_BY 2026-06-01-augmented-coding-patterns"
 ---
 
 # Augmented Coding Patterns
@@ -44,7 +40,7 @@ yet in use that match a real pain, (c) **anti-pattern radar**.
 - **Background Agent** → long agents run in the background.
 - **Diagrams as Code** → `graph/views/*` and `sare viz`, generated from edges.
 - **Feedback Loop** → [[autoresearch]].
-- **Coerce to Interface** → tools emit JSON/TSV, not prose.
+- **Coerce to Interface** → tools use SQLite for graph records and JSON for API responses.
 - **Text Native** → markdown all the way down.
 
 ## Worth adopting explicitly

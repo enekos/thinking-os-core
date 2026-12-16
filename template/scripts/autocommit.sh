@@ -3,7 +3,7 @@
 # working tree never piles up weeks of generated churn into one huge diff.
 #
 # Only these paths, and only on the default branch: the proposal inbox, the
-# generated views and index, and the wiki's own graph projection. Pages,
+# generated reports and index. Pages, SQLite data,
 # sources and anything you have staged are never touched — `git commit --only`
 # commits the listed paths and leaves the rest of the index as it was.
 # Never pushes.
@@ -12,7 +12,7 @@ set -uo pipefail
 WIKI="${WIKI:-$(dirname "$(dirname "$(realpath "$0")")")}"
 STAMP="$WIKI/scripts/.autocommit-stamp"
 EVERY=3600
-PATHS=(inbox/events graph/views index.md graph/wiki-nodes.tsv graph/wiki-edges.tsv)
+PATHS=(inbox/events graph/views index.md)
 
 git() { command git -C "$WIKI" "$@"; }
 
@@ -36,4 +36,4 @@ changed=$(git diff --cached --name-only -- "${existing[@]}" | wc -l | tr -d ' ')
 touch "$STAMP"
 [ "$changed" -gt 0 ] || exit 0
 
-git commit -q --only -m "auto: proposals + generated graph ($changed files)" -- "${existing[@]}"
+git commit -q --only -m "auto: proposals + reports ($changed files)" -- "${existing[@]}"

@@ -3,9 +3,6 @@ title: Stack defaults
 summary: "what to build new things on: sutegi (Rust, std-only) for the server, SvelteKit + osagai for the UI, SQLite until you need pods; when to deviate"
 type: concept
 updated: 2026-11-17
-edges:
-  - "APPLIES_TO sutegi"
-  - "APPLIES_TO osagai"
 ---
 
 # Stack defaults

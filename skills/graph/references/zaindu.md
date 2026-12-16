@@ -18,13 +18,13 @@ keeps its last complete baseline. Concurrent writers report a busy poll.
   the evidence and issue state observed at merge time.
 - `watch_state` stores one replaceable snapshot. A single transaction commits
   this checkpoint, the event batch and the `pending_proposals` queue.
-- After commit, the watcher updates `graph/raw/watch.json` and
-  `graph/raw/github-issues.json` for fusion. It delivers actionable changes to
+- After commit, the watcher updates the `watch` and `github-issues` snapshots
+  in `graph/graph.sqlite3` for fusion. It delivers actionable changes to
   `inbox/events/YYYY-MM-DD.md`. Keep the hidden event marker when editing a
   checkbox so a retry can recognize it. A failed write is retried at the
   beginning of the next poll, even if the remote fetch fails.
 - The timer logs counts and warnings. Hourly Git commits include proposals
-  and generated graph files. The database, journals and lock stay local.
+  and generated reports. Event history, graph snapshots, journals and locks stay local.
 - The SQLite cutover starts fresh. Existing TSVs, archives and
   `scripts/.gh-watch-state.json` are left untouched. `--root` selects a wiki
   and its database. The former `--state` override is gone.
@@ -78,7 +78,7 @@ Three rules this obeys:
    `/today` to rank or for you to do. Nothing in the wiki changes on its own.
 2. **`watch` is the only source that sees a PR after it closes.**
    `sare extract github` lists open PRs only, so a merged PR would decay into a
-   blank placeholder. Fusion reads `graph/raw/watch.json` for exactly that.
+   blank placeholder. Fusion reads the SQLite `watch` snapshot for exactly that.
 3. **Two GitHub fields lie, so zaindu derives both.** `statusCheckRollup.state`
    stays `FAILURE` after a failed check is re-run green, and `reviewDecision` is
    null unless branch protection requires a review. Red is computed per check

@@ -18,15 +18,13 @@ hasnt(){ if printf '%s' "$2" | grep -qF -- "$3"; then bad "$1" "unexpected [$3]"
 
 seed_root() {
   local root="$1"
-  rm -rf "$root"; mkdir -p "$root/graph/raw"
-  cp "$WIKI/template/graph/ontology.yaml" "$WIKI/template/graph/services.tsv" "$root/graph/"
-  # four wiki projects claim the fixture monorepo: proposals name two, count the rest
-  printf 'id\ttype\ttitle\n' > "$root/graph/nodes.tsv"
-  printf 'src\trel\tdst\n' > "$root/graph/edges.tsv"
+  mkdir -p "$root/graph" "$root/projects"
+  cp "$WIKI/template/graph/ontology.yaml" "$root/graph/"
   for p in alpha-app beta-app gamma-app delta-app; do
-    printf '%s\tproject\t%s\n' "$p" "$p" >> "$root/graph/nodes.tsv"
-    printf '%s\tLIVES_IN\tgh:join-com/data\n' "$p" >> "$root/graph/edges.tsv"
+    printf '%s\ntitle: %s\n%s\n' '---' "$p" '---' > "$root/projects/$p.md"
+    "$SARE" edge add "$p" LIVES_IN gh:join-com/data --root "$root" || return 1
   done
+  "$SARE" build pages --root "$root" > "$root/seed.log"
 }
 
 poll() {
@@ -74,7 +72,7 @@ OUT=$(fixture_poll "$ROOT" "$FIX/3-recovered.json")
 is "a recovery fires once" "$(printf '%s' "$OUT" | kinds)" "pr.checks_green"
 
 query() {
-  python3 - "$1/graph/events.sqlite3" "$2" <<'PYSQL'
+  python3 - "$1/graph/${3:-events}.sqlite3" "$2" <<'PYSQL'
 import sqlite3, sys
 from pathlib import Path
 db = sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True)
@@ -102,15 +100,15 @@ echo
 echo "e2e / offline — the events reach the graph"
 "$SARE" fuse --root "$ROOT" > "$ROOT/fuse.log" 2>&1
 is "fusion accepts the watch source" "$?" "0"
-MERGED=$(awk -F'\t' '$1=="gh:join-com/data#7276"' "$ROOT/graph/nodes.tsv")
+MERGED=$(query "$ROOT" "select id || ' ' || title || ' ' || status from nodes where id='gh:join-com/data#7276'" graph)
 has "a merged PR survives as a node" "$MERGED" "gh:join-com/data#7276"
 has "  with its real title, not a placeholder" "$MERGED" "stop an unmatched anchor"
 has "  and status merged" "$MERGED" "merged"
-EDGES=$(cat "$ROOT/graph/edges.tsv")
+EDGES=$(query "$ROOT" "select group_concat(distinct rel) from edges" graph)
 has "the PR keeps its repo edge" "$EDGES" "OPENED_IN"
 has "the reviewer edge survives fusion" "$EDGES" "REVIEWS"
 is "no watch edge is rejected" \
-   "$(awk '/zaindu/{n++} END{print n+0}' "$ROOT/graph/raw/rejected.tsv" 2>/dev/null)" "0"
+   "$(query "$ROOT" "select count(*) from rejected where evidence like '%zaindu%'" graph)" "0"
 
 echo
 echo "e2e / offline — the read commands"
@@ -123,8 +121,9 @@ echo
 echo "e2e / offline — Linear as a second source"
 LIN="$TEMP_ROOT/linear"
 seed_root "$LIN"
-printf 'importer\tproject\timporter\n' >> "$LIN/graph/nodes.tsv"
-printf 'importer\tTRACKS\tlin:project:76ed37275476\n' >> "$LIN/graph/edges.tsv"
+printf '%s\ntitle: importer\n%s\n' '---' '---' > "$LIN/projects/importer.md"
+"$SARE" edge add importer TRACKS lin:project:76ed37275476 --root "$LIN"
+"$SARE" build pages --root "$LIN" > "$LIN/seed.log"
 
 OUT=$(fixture_poll "$LIN" "$FIX/linear-0-github-only.json")
 is "a wiki without Linear watches no issues" "$(printf '%s' "$OUT" | field issues)" "0"
@@ -202,8 +201,8 @@ PY
   has "  written as proposals" "$LIVE_INBOX" "- [ ] "
   "$SARE" fuse --root "$LIVE" > "$LIVE/fuse.log" 2>&1
   is "  and fused into a real graph" "$?" "0"
-  REAL_MERGED=$(awk -F'\t' '$2=="pr" && $5=="merged" && $3!=""' "$LIVE/graph/nodes.tsv" | wc -l | tr -d ' ')
-  if [ "${REAL_MERGED:-0}" -gt 0 ]; then ok "  $REAL_MERGED merged PRs now carry a title in nodes.tsv"; else bad "merged PRs carry a title" "none found"; fi
+  REAL_MERGED=$(query "$LIVE" "select count(*) from nodes where type='pr' and status='merged' and title<>''" graph)
+  if [ "${REAL_MERGED:-0}" -gt 0 ]; then ok "  $REAL_MERGED merged PRs now carry a title in SQLite"; else bad "merged PRs carry a title" "none found"; fi
 fi
 
 echo

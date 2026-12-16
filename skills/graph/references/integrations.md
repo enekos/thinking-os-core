@@ -36,7 +36,7 @@ place aliases belong.
   per repo. `sare build pages` skips the network entirely and is the right
   command after editing frontmatter.
 - **A merged or closed PR** disappears from `gh pr list --state open`. zaindu's
-  `graph/raw/watch.json` keeps its title and state; without it the node would
+  the SQLite `watch` snapshot keeps its title and state; without it the node would
   decay into a blank `not-open` placeholder.
 - **Rate limits** — `gh` backs off and the extractor reports a partial pull.
   The next build fills the gap.
@@ -70,7 +70,7 @@ on remote issues. Use explicit user instructions for remote writes, then
 command. Link project pages to their repository with `LIVES_IN`; proposals file
 GitHub Issue events under that project automatically.
 
-Coding tasks can set `issue: gh:owner/repo/issues/123` (or a Linear id) to
+Run `sare edge add TASK issue gh:owner/repo/issues/123` (or a Linear id) to
 create `task TRACKS issue`.
 
 Existing wikis must add `issue` to the `OPENED_IN` domain, and allow

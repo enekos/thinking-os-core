@@ -19,22 +19,21 @@ domain/range check is what stops this from becoming a word cloud with arrows.
 
 ## The pipeline
 
-```
-sare extract  →  graph/raw/*.json  →  sare fuse  →  nodes.tsv + edges.tsv  →  sare serve  →  views
- pages/git/github/    per source        gate + merge    (gitignored)                       index.md, work.md,
- github-issues/linear                                  wiki-{nodes,edges}.tsv (tracked)    projects.md, health.md
-```
+`sare extract` replaces one source snapshot in `graph/graph.sqlite3`.
+`sare fuse` validates those rows and publishes a complete graph in one
+transaction. `sare serve` renders the Markdown index and reports. The viewer
+and queries read the same published revision.
 
-zaindu keeps event history and the current checkpoint in
-`graph/events.sqlite3`. Use `zaindu events --subject <node>` for a timeline.
-Its `graph/raw/watch.json` projection feeds fusion. See
-[references/zaindu.md](references/zaindu.md).
+Only `graph/claims.sqlite3` is versioned. It stores authored relationships,
+service definitions and code references. Commit it with your page changes.
+The full graph and `graph/events.sqlite3` stay local. Zaindu writes its PR
+and GitHub issue snapshots directly to the graph database. See
+[watcher storage](references/zaindu.md).
 
-Never write a TSV by hand and never hand-edit a generated view. Edges come from
-page frontmatter or a source system; views come from the graph.
-
-GitHub Issues are included through `gh`, independently of optional Linear.
-See [references/integrations.md](references/integrations.md) for scope, ids and events.
+Never put relationships in YAML. Leave ordinary `[[links]]` in prose.
+Use `sare migrate` once on a legacy wiki, then `sare build pages`.
+GitHub Issues and optional Linear are independent. See
+[integrations](references/integrations.md).
 
 ## Commands
 
@@ -47,7 +46,7 @@ sare build
 Then report: node/edge counts, what the gate rejected, and what changed in
 `git diff --stat`. The GitHub pass is most of the time.
 
-`sare build pages` skips the network — use it after editing frontmatter.
+`sare build pages` skips the network — use it after editing pages or claims.
 `sare build local` rebuilds pages plus bounded git history without GitHub — use
 it after naming a task commit or recording a test result.
 
@@ -75,36 +74,31 @@ sare retype --apply
 
 It only converts what a stated rule types with confidence. `project -> project`
 and `decision -> decision` need judgment: read both pages and choose between
-`DEPENDS_ON`, `PART_OF`, `AFFECTS` and `SUPERSEDES` yourself, then write the
-`edges:` entry. **Leaving a link untyped beats typing it wrong** — a wrong edge
-silently corrupts every traversal that crosses it.
+`DEPENDS_ON`, `PART_OF`, `AFFECTS` and `SUPERSEDES` yourself. Add a precise relationship only when the evidence supports it.
 
-**`/graph add <src> <REL> <dst>`** — edit the source page's `edges:`
-frontmatter, then `sare build pages`. Never edit a TSV.
+**`/graph add <src> <REL> <dst>`** uses `sare edge add` followed by a rebuild.
 
-**`/graph look`** — `ikusi` (or `ikusi open <node>`). See
-[references/ikusi.md](references/ikusi.md).
+**`/graph look`** opens `ikusi` or `ikusi open <node>`. See
+[the viewer guide](references/ikusi.md).
 
-## Writing edges on a page
+## Writing relationships
 
-```yaml
----
-title: my-app
-summary: "one line — the only copy; index.md is generated from it"
-type: project
-status: active
-path: ~/src/my-app
-edges:
-  - "DEPENDS_ON my-lib"
-  - "DEPLOYS_TO svc:app.example.com"
----
+```bash
+sare edge list my-app
+sare edge add my-app DEPENDS_ON my-lib
+sare edge add my-app DEPLOYS_TO svc:app.example.com
+sare edge remove my-app DEPENDS_ON my-lib
+sare build pages
 ```
 
-One `REL target` per line. Rules:
+Pass a relative path such as `tests/check.md` when names overlap. For task
+and test references, see [code memory](references/code-memory.md). To change
+a single-valued reference, remove the old value first. Inspect the result with
+`sare hop` and check `graph/views/health.md` before committing the claims file.
 
 - **A precise verb or nothing.** The ontology has no `RELATED_TO` and will not get one.
 - **Direction is part of the meaning.** A decision `DECIDES` a project; the project does not link back. Traversal goes both ways already (`sare why`).
-- **`MENTIONS` is deprecated.** It only carries pre-ontology `links:` entries at confidence 0.5. Never create one.
+- **`MENTIONS` is deprecated.** It only carries migrated legacy links at confidence 0.5. Never create one.
 - **A decision is immutable.** Revising a choice mints a new decision that `SUPERSEDES` the old one.
 - **Every fact carries provenance.** `prov` and `conf` are set by the extractor, not by you — which is why declared edges beat projected ones on conflict.
 

@@ -3,9 +3,6 @@ title: Architecture fitness and quality gates
 summary: "turn architecture rules into dependency checks, API budgets, justified suppressions, risk-based local and CI gates, actionable code review, and exact-commit verification evidence"
 type: concept
 updated: 2026-11-17
-edges:
-  - "APPLIES_TO sutegi"
-  - "APPLIES_TO osagai"
 ---
 
 # Architecture fitness and quality gates

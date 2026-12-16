@@ -242,7 +242,7 @@ impl PollWriter {
         let count = graph::write_raw(root, &prs, &snap.login, &snap.prs_at)?;
         self.db
             .execute("UPDATE watch_state SET watch_pending=0", [])?;
-        wrote.push(format!("graph/raw/watch.json ({count} nodes)"));
+        wrote.push(format!("graph/graph.sqlite3 watch ({count} nodes)"));
         Ok(())
     }
 
@@ -252,18 +252,17 @@ impl PollWriter {
         };
         let ontology = kg::Ontology::load(&paths.ontology())?;
         let (nodes, edges) = github_issues::graph(&snap.github_issues, &snap.login, &ontology);
-        let raw = kg::Raw {
-            extracted_at: snap.github_issues_at.clone(),
-            nodes,
-            edges,
-        };
-        kg::write_atomic(
-            &paths.raw().join("github-issues.json"),
-            &serde_json::to_vec_pretty(&raw)?,
+        kg::store::replace_source(
+            &paths,
+            "github-issues",
+            &snap.github_issues_at,
+            &nodes,
+            &edges,
+            &[],
         )?;
         self.db
             .execute("UPDATE watch_state SET issues_pending=0", [])?;
-        wrote.push("graph/raw/github-issues.json".into());
+        wrote.push("graph/graph.sqlite3 github-issues".into());
         Ok(())
     }
 

@@ -3,10 +3,6 @@ title: Inventing work
 summary: "with no PM, work is invented from 11 signals; pick by leading/lagging × how pre-argued, not by loudness"
 type: concept
 updated: 2026-11-17
-sources:
-  - sources/2026-09-30-inventing-work.md
-edges:
-  - "EVIDENCED_BY 2026-09-30-inventing-work"
 ---
 
 # Inventing work

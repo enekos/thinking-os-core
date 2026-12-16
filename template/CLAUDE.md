@@ -18,9 +18,9 @@ belongs in a skill reference.
 
 ```
 CLAUDE.md  README.md  Makefile  os.yaml (me.github, github_issues, linear)  log.md (append-only)  index.md (GENERATED)
-graph/      ontology.yaml · services.tsv (hand-kept) · wiki-{nodes,edges}.tsv (GENERATED, tracked)
-            nodes.tsv/edges.tsv (GENERATED, gitignored — full graph incl. GitHub)
-            events.sqlite3 (local history and watcher state) · raw/ (gitignored) · views/ (GENERATED)
+graph/      ontology.yaml · claims.sqlite3 (authored relationships, tracked)
+            graph.sqlite3 (local graph + source snapshots) · events.sqlite3 (local history)
+            views/ (GENERATED)
 projects/ tasks/ attempts/ tests/       project + coding-memory node bodies
 concepts/ decisions/ people/            curated knowledge node bodies
 briefings/  past /today output       sources/  IMMUTABLE ingested material
@@ -33,12 +33,12 @@ into a page, not the evidence.
 
 ## Rules
 
-- **Never hand-edit a generated file** (`index.md`, `graph/views/*`,
-  `graph/*.tsv`). Edit frontmatter, then `sare build pages` (no network) or
-  `sare build` (pages + git + GitHub).
-- **Don't read generated files whole.** `sare hop <node> -d 2`, `sare why <node>`
-  and `grep` on one relation answer most questions in a fraction of the tokens.
-  `git diff` shows generated files as binary on purpose (`.gitattributes`).
+- Keep all relationships in SQLite. Use `sare edge list PAGE`, `sare edge add PAGE REL TARGET`
+  or `sare edge remove PAGE REL TARGET`. Use the relative page path if slugs overlap.
+  Commit `graph/claims.sqlite3` with the pages. Never edit generated reports or the index.
+- Run `sare build pages` after edits, `sare build local` for git and code memory,
+  or `sare build` to include remote sources. Use `sare hop NODE -d 2` or
+  `sare why NODE` to inspect the graph.
 
 ### Page frontmatter
 
@@ -50,12 +50,11 @@ type: project | task | attempt | test | concept | decision | person | source | b
 status: active | blocked | dormant | done | unknown   # projects
 updated: YYYY-MM-DD
 path: <local repo path>                                # projects
-edges:
-  - "DEPENDS_ON my-lib"
-sources:
-  - sources/<filename>.md
 ---
 ```
+
+Add a dependency with `sare edge add my-app DEPENDS_ON my-lib`.
+Cite evidence with `sare edge add my-app EVIDENCED_BY source-slug`.
 
 ### Edges — in order of damage when broken
 
@@ -72,14 +71,15 @@ sources:
 
 - Copy `tasks/_example.md`, `attempts/_example.md`, `tests/_example.md`; never
   edit the underscore examples into real records.
-- Optional task `issue:` links a GitHub Issue (`gh:owner/repo/issues/123`)
-  or Linear identifier through `TRACKS`; remote trackers own ticket text.
 - Projects keep the latest 20 non-merge commits by default (`history: N`).
-  Task `commits` and test `commit` SHAs retain older relevant commits.
+- Use `sare edge add TASK project PROJECT`, `sare edge add TASK commits SHA`
+  and optionally `sare edge add TASK issue ISSUE-ID`. Use `sare edge add ATTEMPT task TASK`
+  or `sare edge add TEST task TASK` and `sare edge add TEST commit SHA`.
+  These references retain relevant commits beyond the default window.
 - `TESTS` records an execution; only `passed` + `exit_code: 0` earns `VERIFIES`.
   Rejected attempts need a concise `rejection:`.
 - No diffs, commit bodies, tool calls, or transcripts. Run `sare build local`.
-- `exemplar:` on a done task nominates it as code worth copying; sare emits
+- A finished task can have `concepts` and `why` claims. Sare emits
   `EXEMPLIFIES` only when it is merged, test-verified and small. Nominate
   rarely — the rubric is in the graph skill's `references/code-memory.md`.
 

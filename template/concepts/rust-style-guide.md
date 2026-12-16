@@ -3,11 +3,6 @@ title: Rust style guide & agent gotchas
 summary: "Rust rules for agents — ownership, thread safety, unsafe, security, perf, lint baseline; read before any Rust edit"
 type: concept
 updated: 2026-11-17
-sources:
-  - sources/2026-06-10-ms-rust-interop.md
-edges:
-  - "EVIDENCED_BY 2026-06-10-ms-rust-interop"
-  - "APPLIES_TO sutegi"
 ---
 
 # Rust style guide & agent gotchas

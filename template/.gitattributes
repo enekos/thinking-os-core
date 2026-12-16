@@ -4,5 +4,4 @@
 index.md                -diff linguist-generated
 graph/views/**          -diff linguist-generated
 
-# Review the wiki's own graph changes and editable inbox proposals in Git.
-# The local SQLite event history and journals are excluded by .gitignore.
+graph/claims.sqlite3 binary

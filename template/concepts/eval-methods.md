@@ -3,10 +3,6 @@ title: Evaluation methods
 summary: "how to measure anything an agent or model produces: errors-first fixtures, deterministic → judge → human layers, judge calibration, trajectory scoring, refute-first verification, benchmark statistics"
 type: concept
 updated: 2026-11-17
-sources:
-  - sources/2026-08-04-eval-driven-development-airbnb.md
-edges:
-  - "EVIDENCED_BY 2026-08-04-eval-driven-development-airbnb"
 ---
 
 # Evaluation methods

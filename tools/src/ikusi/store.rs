@@ -2,8 +2,6 @@ use crate::kg::{self, Ontology, Paths};
 use crate::sare::viz;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::SystemTime;
-
 
 pub struct NodeRec {
     pub id: String,
@@ -64,16 +62,7 @@ pub struct Store {
     pub deprecated: HashSet<String>,
     pub loaded_at: String,
     pub dangling: usize,
-    stamp: (u128, u128),
-}
-
-fn mtime(path: &std::path::Path) -> u128 {
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos())
-        .unwrap_or(0)
+    stamp: String,
 }
 
 /// Type weight — what a human means by "important" when two nodes match a
@@ -98,11 +87,12 @@ pub fn weight_of(kind: &str) -> i32 {
 }
 
 impl Store {
-    pub fn load(paths: &Paths, ont: &Ontology) -> Store {
-        let stamp = (mtime(&paths.nodes_tsv()), mtime(&paths.edges_tsv()));
+    pub fn load(paths: &Paths, ont: &Ontology) -> kg::store::Result<Store> {
+        let snapshot = kg::store::snapshot(paths)?;
+        let stamp = snapshot.revision;
         let mut nodes: Vec<NodeRec> = Vec::new();
         let mut by_id: HashMap<String, usize> = HashMap::new();
-        for row in kg::read_tsv(&paths.nodes_tsv()) {
+        for row in snapshot.nodes {
             let get = |c: &str| kg::get(&row, c).to_string();
             let id = get("id");
             if id.is_empty() || by_id.contains_key(&id) {
@@ -129,7 +119,7 @@ impl Store {
 
         let mut edges: Vec<EdgeRec> = Vec::new();
         let mut dangling = 0usize;
-        for row in kg::read_tsv(&paths.edges_tsv()) {
+        for row in snapshot.edges {
             let get = |c: &str| kg::get(&row, c).to_string();
             let (Some(&src), Some(&dst)) = (by_id.get(&get("src")), by_id.get(&get("dst"))) else {
                 dangling += 1;
@@ -153,12 +143,12 @@ impl Store {
             .map(|(name, _)| name.clone())
             .collect();
 
-        Store {
+        Ok(Store {
             dangling,
             deprecated,
             stamp,
             ..Store::from_rows(paths.root.clone(), nodes, edges)
-        }
+        })
     }
 
     pub fn from_rows(root: PathBuf, nodes: Vec<NodeRec>, edges: Vec<EdgeRec>) -> Store {
@@ -183,19 +173,16 @@ impl Store {
             deprecated: HashSet::new(),
             loaded_at: crate::clock::stamp(),
             dangling: 0,
-            stamp: (0, 0),
+            stamp: String::new(),
         }
     }
 
     pub(super) fn revision(&self) -> String {
-        format!("{:x}-{:x}", self.stamp.0, self.stamp.1)
+        self.stamp.clone()
     }
 
-    /// The graph is rebuilt by a different process (`sare build`, zaindu).
-    /// Two `stat` calls per request is the whole price of never serving a
-    /// stale page.
     pub fn is_stale(&self, paths: &Paths) -> bool {
-        self.stamp != (mtime(&paths.nodes_tsv()), mtime(&paths.edges_tsv()))
+        kg::store::current_revision(paths).is_ok_and(|value| self.stamp != value)
     }
 
     pub fn idx(&self, id: &str) -> Option<usize> {
