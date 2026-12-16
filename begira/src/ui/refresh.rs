@@ -12,6 +12,7 @@ pub(super) struct PullData {
     pub(super) reviews: Load<Vec<Thread>>,
     pub(super) bodies: Load<Vec<ReviewBody>>,
     pub(super) checks: Load<Report>,
+    pub(super) draft: Load<Snapshot>,
     pub(super) timeline: Option<Load<History>>,
 }
 
@@ -28,6 +29,7 @@ impl PullData {
             timeline: Some(Load::Ready(timeline::parse(include_str!(
                 "../demo-timeline.json"
             ))?)),
+            draft: Load::Ready(Snapshot::demo()),
             checks: Load::Ready(checks::parse(include_str!("../demo-checks.json"))?),
         })
     }
@@ -38,6 +40,7 @@ impl PullData {
             patch: Load::start(pr.diff()),
             reviews: Load::start(pr.reviews()),
             bodies: Load::start(pr.review_bodies()),
+            draft: Load::start(pr.draft()),
             checks: Load::start(pr.checks()),
             timeline: timeline.then(|| Load::start(pr.timeline())),
         }
@@ -49,6 +52,7 @@ impl PullData {
             || matches!(self.reviews, Load::Loading(_))
             || matches!(self.bodies, Load::Loading(_))
             || matches!(self.checks, Load::Loading(_))
+            || matches!(self.draft, Load::Loading(_))
             || matches!(self.timeline, Some(Load::Loading(_)))
     }
 
@@ -59,12 +63,13 @@ impl PullData {
         let patch = self.patch.poll(Ok);
         let threads = self.reviews.poll(|s| reviews::parse(&s));
         let bodies = self.bodies.poll(|s| reviews::parse_bodies(&s));
+        let draft = self.draft.poll(|raw| Snapshot::parse(&raw));
         let checks = self.checks.poll(|s| checks::parse(&s));
         let timeline = self
             .timeline
             .as_mut()
             .is_some_and(|t| t.poll(|s| timeline::parse(&s)));
-        details || patch || threads || bodies || checks || timeline
+        details || patch || threads || bodies || checks || draft || timeline
     }
 
     // Positions can change when someone adds a review or resolves a thread.
@@ -156,6 +161,8 @@ impl App {
             (Some(old), Some(new)) => old.replace_if_available(new),
             _ => true,
         };
+        // Never allow writes against a cached pending review.
+        self.data.draft = fresh.draft;
         self.stale = [
             timeline_ok,
             self.data.details.replace_if_available(fresh.details),

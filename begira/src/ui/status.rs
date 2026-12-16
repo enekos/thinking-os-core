@@ -122,6 +122,24 @@ impl App {
     }
 
     pub(super) fn draw_status(&mut self, frame: &mut Frame, bar: Rect) {
+        let mut bar = bar;
+        if matches!(self.overlay, Overlay::None | Overlay::Reviews(_))
+            && let Load::Ready(snapshot) = &self.data.draft
+            && let Some(n) = snapshot.count()
+        {
+            let label = if bar.width >= 34 {
+                format!(" R Submit ({n}) ")
+            } else {
+                format!(" R {n} ")
+            };
+            let w = u16::try_from(label.len())
+                .unwrap_or_default()
+                .min(bar.width);
+            let area = Rect::new(bar.right() - w, bar.y, w, 1);
+            self.targets.bind(area, Click::Key(KeyCode::Char('R')));
+            frame.render_widget(label.fg(crate::page::BG).bg(GOLD).bold(), area);
+            bar.width = bar.width.saturating_sub(w + 1);
+        }
         let line = self.status(bar.width);
         let width = usize::from(bar.width);
         if !self.overlay.editing() {

@@ -42,6 +42,8 @@ publishing approvals, labels or description changes.
 | `g` / `G` | Jump to the start or end |
 | `d` | Jump between description and diff |
 | `o` or click the PR number | Open this PR in the browser |
+| Click a diff line | Write a private inline comment and start or extend a pending review |
+| `R` | Preview and submit your pending review from the reader or comments list |
 | `M` | Merge the current PR or see what is blocking it |
 | `m` | Expand a Mermaid diagram in the description or draft preview |
 | `f` | Pick a file with arrows or `j` / `k`, then Enter |
@@ -168,6 +170,26 @@ commit and rebase where supported. **Esc** cancels. Only **y** or a click
 on **y Merge** confirms. Begira rechecks eligibility and the target
 branch, then asks GitHub to merge that exact head commit. A push or a
 new blocker stops the merge. The demo only changes its local preview.
+
+## Comment on a diff and submit a review
+
+1. Click added, deleted or context code in the diff. Check the file, side
+   and line number. Type or paste your comment. Enter adds a line.
+2. Press **Tab** to preview. **e** resumes editing and **Esc** cancels.
+   Choose **y Start review** to save the first private comment on GitHub.
+3. Click more lines and choose **y Add to review**. A gold ◆ marks lines
+   with drafts. You can close Begira and reopen the same PR to continue.
+4. Click **R Submit** or press **R** to read the pending comments together.
+   Use **e** to add a summary and **Tab** to preview it. In the preview,
+   **Tab** cycles through Comment, Approve and Request changes. Requesting
+   changes needs a summary. Only Comment is available on your own PR.
+5. Press **y** or click **y Submit** to publish the review. Esc keeps the
+   pending comments private.
+
+Begira rechecks the head, target branch and pending comments before each
+write. Use GitHub to manage a review on an earlier commit, change or remove
+a saved comment, or finish a review with more than 100 comments.
+In the timeline, **R** still requests another review.
 
 ## Approve a PR
 

@@ -947,3 +947,110 @@ fn blocked_and_unknown_states_explain_why_and_never_ask_for_confirmation() -> Re
     );
     Ok(())
 }
+
+#[test]
+fn diff_click_adds_multiple_private_comments_then_submits_once() -> Result<()> {
+    let mut app = demo()?;
+    render(&mut app, 86, 60)?;
+    press(&mut app, KeyCode::Char('d'))?;
+    for (index, (source, heading, comment, save)) in [
+        (
+            "cache.clear();",
+            "old L27 · src/cache.rs",
+            "Keep this?",
+            "y Start review",
+        ),
+        (
+            "assert_eq!(cache.current()",
+            "new L46 · tests/cache.rs",
+            "Cover an empty cache",
+            "y Add to review",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let view = render(&mut app, 86, 60)?;
+        click_text(&mut app, &view, source)?;
+        let compose = render(&mut app, 86, 12)?;
+        assert!(
+            compose.contains(heading) && compose.contains("Tab preview"),
+            "{compose}"
+        );
+        press(&mut app, KeyCode::Tab)?;
+        app.handle(Event::Paste(comment.into()))?;
+        press(&mut app, KeyCode::Char('y'))?;
+        press(&mut app, KeyCode::Backspace)?;
+        let typed = render(&mut app, 86, 12)?;
+        assert!(typed.contains(comment), "{typed}");
+        click_text(&mut app, &typed, "Tab preview")?;
+        let preview = render(&mut app, 86, 12)?;
+        assert!(
+            preview.contains(comment) && !preview.contains("y Submit"),
+            "{preview}"
+        );
+        click_text(&mut app, &preview, save)?;
+        assert!(matches!(app.overlay, Overlay::None));
+        let view = render(&mut app, 86, 60)?;
+        assert!(
+            view.contains(&format!("R Submit ({})", index + 1)),
+            "{view}"
+        );
+    }
+    let view = render(&mut app, 86, 60)?;
+    click_text(&mut app, &view, "R Submit (2)")?;
+    let review = render(&mut app, 76, 15)?;
+    for item in [
+        "2 pending",
+        "src/cache.rs:27",
+        "cache.clear();",
+        "Keep this?",
+        "tests/cache.rs:46",
+        "Cover an empty cache",
+    ] {
+        assert!(review.contains(item), "{item} in {review}");
+    }
+    press(&mut app, KeyCode::Esc)?;
+    press(&mut app, KeyCode::Char('R'))?;
+    press(&mut app, KeyCode::Tab)?;
+    press(&mut app, KeyCode::Tab)?;
+    press(&mut app, KeyCode::Char('y'))?;
+    assert!(render(&mut app, 76, 15)?.contains("add a summary"));
+    press(&mut app, KeyCode::Char('e'))?;
+    app.handle(Event::Paste("One more test, please.".into()))?;
+    press(&mut app, KeyCode::Tab)?;
+    let confirm = render(&mut app, 76, 15)?;
+    assert!(confirm.contains("Request changes") && confirm.contains("One more test, please."));
+    click_text(&mut app, &confirm, "y Submit")?;
+    let done = render(&mut app, 76, 15)?;
+    assert!(
+        done.contains("Review submitted") && !done.contains("R Submit ("),
+        "{done}"
+    );
+    Ok(())
+}
+
+#[test]
+fn wrapped_context_click_keeps_coordinates_and_cancel_is_private() -> Result<()> {
+    let mut app = demo()?;
+    app.data.patch=Load::Ready("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -11 +20 @@\n abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\n".into());
+    render(&mut app, 32, 14)?;
+    press(&mut app, KeyCode::Char('d'))?;
+    let screen = render(&mut app, 32, 14)?;
+    click_text(&mut app, &screen, "RSTUVW")?;
+    let view = render(&mut app, 32, 12)?;
+    assert!(view.contains("new L20 · a"), "{view}");
+    app.handle(Event::Paste("why?\r\nR q M y é".into()))?;
+    press(&mut app, KeyCode::Left)?;
+    press(&mut app, KeyCode::Delete)?;
+    press(&mut app, KeyCode::Tab)?;
+    let panel = render(&mut app, 36, 12)?;
+    assert!(
+        panel.contains("why?") && panel.contains("R q M y") && !panel.contains("é"),
+        "{panel}"
+    );
+    press(&mut app, KeyCode::Esc)?;
+    press(&mut app, KeyCode::Char('R'))?;
+    assert!(render(&mut app, 48, 14)?.contains("Click a diff line"));
+    Ok(())
+}

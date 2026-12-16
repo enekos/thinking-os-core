@@ -14,7 +14,7 @@ const QUERY: &str = r#"query Reviews($owner:String!, $repo:String!, $number:Int!
           id isResolved viewerCanResolve viewerCanUnresolve
           isOutdated subjectType path diffSide startLine line originalLine
           resolvedBy { login }
-          comments(first:100) { totalCount nodes { id author { login } body createdAt publishedAt } }
+          comments(first:100) { totalCount nodes { id author { login } body state createdAt publishedAt } }
         }
       }
     }
@@ -134,6 +134,7 @@ pub(crate) struct Comment {
     pub(crate) id: Option<String>,
     pub(crate) created_at: Option<String>,
     pub(crate) published_at: Option<String>,
+    pub(crate) state: Option<String>,
     author: Option<User>,
     pub(crate) body: String,
 }
@@ -308,6 +309,18 @@ pub(crate) fn parse_bodies(raw: &str) -> Result<Vec<ReviewBody>> {
 
 pub(crate) fn parse(raw: &str) -> Result<Vec<Thread>> {
     let mut threads = connection::<Thread>(raw, "reviewThreads")?;
+    // Drafts have their own private review panel and are not public feedback.
+    threads.retain_mut(|thread| {
+        let comments = &mut thread.comments;
+        let before = comments.nodes.len();
+        comments
+            .nodes
+            .retain(|c| c.state.as_deref() != Some("PENDING"));
+        comments.total_count = comments
+            .total_count
+            .saturating_sub(before - comments.nodes.len());
+        before == 0 || !comments.nodes.is_empty()
+    });
     for thread in &mut threads {
         for comment in &mut thread.comments.nodes {
             comment.prepare();
@@ -319,6 +332,19 @@ pub(crate) fn parse(raw: &str) -> Result<Vec<Thread>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn private_comments_are_not_counted_as_published_threads() -> Result<()> {
+        let raw = include_str!("../demo-reviews.json")
+            .replace(r#""id":"note2""#, r#""id":"note2","state":"PENDING""#)
+            .replace(r#""id":"note1""#, r#""id":"note1","state":"PENDING""#);
+        let threads = parse(&raw)?;
+        assert_eq!(threads.len(), 2);
+        let replies = &threads.first().context("missing thread")?.comments;
+        assert_eq!(replies.total_count, 1);
+        assert_eq!(replies.nodes.len(), 1);
+        Ok(())
+    }
+
     #[test]
     fn resolution_changes_only_after_github_confirms_the_id_and_state() -> Result<()> {
         let mut threads = parse(include_str!("../demo-reviews.json"))?;
