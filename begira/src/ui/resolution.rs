@@ -202,6 +202,8 @@ impl App {
         } else {
             "reopened"
         };
+        // Resolving or reopening a conversation can change merge eligibility.
+        self.next_refresh = std::time::Instant::now();
         self.notice = Some(format!("Thread {status}"));
     }
 }

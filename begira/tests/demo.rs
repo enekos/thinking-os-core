@@ -13,6 +13,8 @@ fn redirected_demo_prints_a_complete_offline_preview() -> Result<(), Box<dyn std
     let preview = String::from_utf8(output.stdout)?;
     for expected in [
         "Offline preview",
+        "✓ Mergeable",
+        "M Merge",
         "2 unresolved",
         "Verified?",
         "Publish",

@@ -1,11 +1,14 @@
+mod draft;
 mod edit;
+mod merge;
 mod refresh;
 use refresh::{PERIOD, PullData};
 mod resolution;
 mod status;
 mod timeline;
 use crate::github::{
-    checks::{self, Check},
+    checks::{self, Report},
+    draft::Snapshot,
     reviews::{self, ReviewBody, Thread},
 };
 use edit::Edit;
@@ -86,12 +89,16 @@ enum Overlay {
     Timeline(Box<timeline::View>),
     Edit(Box<Edit>),
     Resolve(Box<resolution::Resolution>),
+    Merge(Box<merge::Panel>),
+    Draft(Box<draft::Panel>),
 }
 
 impl Overlay {
     fn editing(&self) -> bool {
-        matches!(self, Self::Edit(_) | Self::Resolve(_))
-            || matches!(self, Self::Timeline(v) if v.requesting())
+        matches!(
+            self,
+            Self::Edit(_) | Self::Resolve(_) | Self::Merge(_) | Self::Draft(_)
+        ) || matches!(self, Self::Timeline(v) if v.requesting())
     }
 }
 
@@ -226,7 +233,10 @@ impl App {
                 }
             }
         }
-        let request_changed = self.poll_review_request() || self.poll_resolution();
+        let request_changed = self.poll_review_request()
+            || self.poll_resolution()
+            || self.poll_merge()
+            || self.poll_draft();
         let data_changed = self.data.poll();
         let refreshed = self.poll_refresh(Instant::now());
         let (edit, finished) = match (
@@ -317,11 +327,11 @@ impl App {
                 },
                 &mut self.diagrams,
             );
-            if let Some(row) = self
+            if let Some(top) = self
                 .review_focus
-                .and_then(|target| self.page.review_row(target))
+                .and_then(|target| self.page.review_top(target))
             {
-                self.top = row.saturating_sub(1);
+                self.top = top;
             } else if let Some(file) = file.and_then(|i| self.page.files.get(i)) {
                 self.top = file.row;
             }
@@ -345,6 +355,14 @@ impl App {
         self.reflow(width);
         let row = |y| Rect::new(margin, y, width, 1);
         frame.render_widget(&self.page.header, row(0));
+        if matches!(self.overlay, Overlay::Draft(_)) {
+            self.draw_draft(frame, width, margin);
+            return;
+        }
+        if matches!(self.overlay, Overlay::Merge(_)) {
+            self.draw_merge(frame, width, margin);
+            return;
+        }
         if matches!(self.overlay, Overlay::Resolve(_)) {
             self.draw_resolution(frame, width, margin);
             return;
@@ -358,7 +376,10 @@ impl App {
         if self.diagrams.draw(frame, width, margin, &mut self.targets) {
             return;
         }
-        if !matches!(self.overlay, Overlay::Timeline(_) | Overlay::Files(_)) {
+        if matches!(
+            self.overlay,
+            Overlay::Checks(_) | Overlay::Reviews(_) | Overlay::Edit(_)
+        ) {
             self.draw_status(frame, row(1));
         }
         match &mut self.overlay {
@@ -391,9 +412,13 @@ impl App {
             }
             _ => {}
         }
+        // A merged PR already has a permanent badge in the identity row.
+        let show_merge = !matches!(&self.data.details, Load::Ready(info) if info.merged);
+        let controls = if show_merge { 2 } else { 1 };
+        self.height = usize::from(area.height - 2 - controls);
         let mut max = self.page.rows.len().saturating_sub(self.height);
         self.top = self.top.min(max + 1);
-        let mut y = 2;
+        let mut y = 1 + controls;
         if self.top < self.page.detached.unwrap_or(usize::MAX)
             && let Some(file) = self.page.files.iter().rev().find(|f| f.row <= self.top)
             && file.row < self.top
@@ -407,12 +432,31 @@ impl App {
             max += 1;
         }
         self.top = self.top.min(max);
+        // Scroll the title, branches and labels away first. Keep both action
+        // rows in view even with a long title or a sticky file heading.
+        let summary = self
+            .page
+            .summary_end
+            .saturating_sub(self.top)
+            .min(self.height);
+        let merge_y = 1 + u16::try_from(summary).unwrap_or_default();
+        if show_merge {
+            frame.render_widget(self.merge_line(width), row(merge_y));
+            self.targets
+                .bind(row(merge_y), Click::Key(KeyCode::Char('M')));
+        }
+        self.draw_status(frame, row(merge_y + controls - 1));
         let focus = self
             .review_focus
             .and_then(|target| self.page.review_row(target));
         for (y, (pos, line)) in
             (y..area.height - 1).zip(self.page.rows.iter().enumerate().skip(self.top))
         {
+            let y = if pos < self.page.summary_end {
+                y - controls
+            } else {
+                y
+            };
             frame.render_widget(line, row(y));
             if let Some(action) = self.page.actions.get(&pos) {
                 let mut area = row(y);
@@ -423,6 +467,22 @@ impl App {
                     area.width = u16::try_from(line.width()).unwrap_or(width).min(width);
                 }
                 self.targets.bind(area, *action);
+                if let Click::Comment {
+                    file,
+                    line,
+                    side,
+                    row: anchor,
+                } = *action
+                    && anchor == pos
+                    && let (Some(file), Load::Ready(draft)) =
+                        (self.page.files.get(file), &self.data.draft)
+                    && draft
+                        .notes()
+                        .iter()
+                        .any(|note| note.matches(&file.name, line, side))
+                {
+                    frame.render_widget("◆".fg(crate::page::GOLD), Rect::new(margin - 1, y, 1, 1));
+                }
             }
             if focus == Some(pos) {
                 frame.render_widget(
@@ -484,11 +544,11 @@ impl App {
             self.targets.bind(area, Click::Key(KeyCode::Esc));
             let popup = area.centered(
                 ratatui::layout::Constraint::Max(47),
-                ratatui::layout::Constraint::Max(23),
+                ratatui::layout::Constraint::Max(25),
             );
             frame.render_widget(Clear, popup);
             frame.render_widget(Paragraph::new(
-                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  t           Timeline and review requests\n  a           Approve PR (also in reviews)\n  u U         Next / previous unresolved\n  x           Resolve / reopen thread\n  Click       Shortcuts, lists and threads\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
+                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  t           Timeline and review requests\n  a           Approve PR (also in reviews)\n  M           Merge or see blockers\n  u U         Next / previous unresolved\n  x           Resolve / reopen thread\n  Click line  Start or add to review\n  R           Submit pending review\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
                 .wrap(Wrap{trim:false}).style(Style::new().fg(INK).bg(PANEL))
                 .block(Block::bordered().title(" Begira · Shortcuts ").border_style(Style::new().fg(BLUE))),popup);
         }
@@ -562,6 +622,12 @@ impl App {
                 }
                 k.code
             }
+            Event::Paste(text) => {
+                if let Overlay::Draft(panel) = &mut self.overlay {
+                    panel.insert(&text);
+                }
+                return Ok(true);
+            }
             Event::Mouse(m) => {
                 let action = self.targets.hit(m);
                 if m.kind == event::MouseEventKind::Down(event::MouseButton::Left) {
@@ -606,6 +672,12 @@ impl App {
                 }
                 _ => {}
             },
+            Click::Comment {
+                file,
+                side,
+                line,
+                row,
+            } => self.start_comment(file, side, line, row),
             Click::Review(target) => self.jump_review(target),
             Click::Resolution(i) => self.ask_resolution(Some(i)),
             Click::Diagram(top) => {
@@ -618,6 +690,14 @@ impl App {
 
     fn key(&mut self, key: KeyCode) -> Result<bool> {
         self.notice = None;
+        if matches!(self.overlay, Overlay::Draft(_)) {
+            self.draft_key(key)?;
+            return Ok(true);
+        }
+        if matches!(self.overlay, Overlay::Merge(_)) {
+            self.merge_key(key)?;
+            return Ok(true);
+        }
         if matches!(self.overlay, Overlay::Resolve(_)) {
             self.resolution_key(key);
             return Ok(true);
@@ -655,6 +735,10 @@ impl App {
         if key == KeyCode::Char('t') && matches!(self.overlay, Overlay::None | Overlay::Reviews(_))
         {
             self.show_timeline();
+            return Ok(true);
+        }
+        if key == KeyCode::Char('R') && matches!(self.overlay, Overlay::Reviews(_)) {
+            self.finish_review();
             return Ok(true);
         }
         if key == KeyCode::Char('a')
@@ -707,6 +791,14 @@ impl App {
             return Ok(true);
         }
         if self.diagrams.key(key, self.top) {
+            return Ok(true);
+        }
+        if key == KeyCode::Char('R') {
+            self.finish_review();
+            return Ok(true);
+        }
+        if key == KeyCode::Char('M') {
+            self.open_merge();
             return Ok(true);
         }
         if key == KeyCode::Char('x') {
@@ -814,6 +906,7 @@ impl App {
     ) -> Result<()> {
         let mut dirty = true;
         let mut previous = String::new();
+        let mut pasting = false;
         loop {
             if self.wants_editor {
                 self.editor(terminal)?;
@@ -833,6 +926,15 @@ impl App {
             }
             dirty |= self.update();
             if dirty {
+                let typing = matches!(&self.overlay, Overlay::Draft(p) if p.typing());
+                if typing != pasting {
+                    if typing {
+                        execute!(io::stdout(), event::EnableBracketedPaste)?;
+                    } else {
+                        execute!(io::stdout(), event::DisableBracketedPaste)?;
+                    }
+                    pasting = typing;
+                }
                 let title = self.title();
                 if title != previous {
                     execute!(io::stdout(), SetTitle(&title))?;
@@ -846,6 +948,8 @@ impl App {
                 || self.data.loading()
                 || matches!(&self.overlay, Overlay::Timeline(view) if view.sending())
                 || self.refreshing.is_some()
+                || matches!(&self.overlay, Overlay::Merge(p) if p.busy())
+                || matches!(&self.overlay, Overlay::Draft(p) if p.busy())
                 || matches!(&self.overlay, Overlay::Resolve(p) if p.request.is_some())
                 || matches!(&self.overlay,Overlay::Edit(p) if p.pending());
             if !loading && inbox.is_none() && self.demo
@@ -867,6 +971,9 @@ impl App {
                 }
                 dirty = true;
             }
+        }
+        if pasting {
+            execute!(io::stdout(), event::DisableBracketedPaste)?;
         }
         Ok(())
     }
@@ -890,8 +997,13 @@ pub(crate) fn demo_preview(prs: Vec<Pr>) -> Result<()> {
         "Offline preview · Run begira demo in a terminal to interact.\n"
     )?;
     writeln!(out, "{}", app.page.header)?;
+    let (summary, content) = app.page.rows.split_at(app.page.summary_end);
+    for row in summary {
+        writeln!(out, "{row}")?;
+    }
+    writeln!(out, "{}", app.merge_line(width))?;
     writeln!(out, "{}", app.status(width))?;
-    for row in &app.page.rows {
+    for row in content {
         writeln!(out, "{row}")?;
     }
     Ok(())
@@ -907,7 +1019,12 @@ impl Mouse {
 }
 impl Drop for Mouse {
     fn drop(&mut self) {
-        drop(execute!(io::stdout(), DisableMouseCapture, SetTitle("")));
+        drop(execute!(
+            io::stdout(),
+            DisableMouseCapture,
+            event::DisableBracketedPaste,
+            SetTitle("")
+        ));
     }
 }
 

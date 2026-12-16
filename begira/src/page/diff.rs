@@ -19,6 +19,41 @@ fn offsets(header: &str) -> Option<(u64, u64)> {
     Some((start(parts.next()?, '-')?, start(parts.next()?, '+')?))
 }
 
+// The two paths on a diff --git line can themselves contain " b/".
+// Use the unambiguous --- / +++ headers for writes, including Git's
+// C-quoted UTF-8 paths. Reject names we cannot display faithfully.
+fn patch_path(raw: &str) -> Option<String> {
+    let path = raw.trim_end_matches('\t');
+    let decoded;
+    let path = if let Some(inner) = path.strip_prefix('"') {
+        let mut bytes = inner.strip_suffix('"')?.bytes();
+        let mut buf = Vec::new();
+        while let Some(c) = bytes.next() {
+            if c != b'\\' {
+                buf.push(c);
+                continue;
+            }
+            let escaped = match bytes.next()? {
+                c @ (b'\\' | b'"') => c,
+                c @ b'0'..=b'3' => {
+                    let octal = [c, bytes.next()?, bytes.next()?];
+                    u8::from_str_radix(std::str::from_utf8(&octal).ok()?, 8).ok()?
+                }
+                _ => return None,
+            };
+            buf.push(escaped);
+        }
+        decoded = String::from_utf8(buf).ok()?;
+        &decoded
+    } else {
+        path
+    };
+    let name = path
+        .strip_prefix("b/")
+        .or_else(|| path.strip_prefix("a/"))?;
+    (!name.is_empty() && clean(name) == name).then(|| name.to_owned())
+}
+
 impl Page {
     pub(super) fn diff(&mut self, data: &str, reviews: &mut ReviewIndex) {
         if data.trim().is_empty() {
@@ -26,6 +61,7 @@ impl Page {
             return;
         }
         let mut hunk = None;
+        let mut can_comment = false;
         let mut before = Syntax::default();
         let mut after = Syntax::default();
         for raw in data.lines() {
@@ -38,6 +74,7 @@ impl Page {
                 hunk = None;
                 self.rows.push(Line::default());
                 let name = paths.split_once(" b/").map_or(paths, |(_, b)| b);
+                can_comment = name == clean(name) && paths.contains(" b/");
                 let name = clean(name);
                 let row = self.rows.len();
                 self.wrap(Line::from(format!("▾ {name}")).bg(PANEL).fg(BLUE).bold());
@@ -97,6 +134,7 @@ impl Page {
                     _ => vec![code.fg(fg)],
                 };
                 let prefix = gutter.fg(if sign == " " { MUTED } else { fg });
+                let row = self.rows.len();
                 self.rows.extend(wrap_code(
                     prefix,
                     tokens,
@@ -109,13 +147,38 @@ impl Page {
                         .push(Line::from("Large diff · remaining lines omitted".fg(RED)));
                     return;
                 }
-                if number.is_some() {
+                if let Some(line) = number {
+                    if can_comment && let Some(file) = self.files.len().checked_sub(1) {
+                        let side = if sign == "-" { Side::Left } else { Side::Right };
+                        for pos in row..self.rows.len() {
+                            self.actions.insert(
+                                pos,
+                                super::Click::Comment {
+                                    file,
+                                    side,
+                                    line,
+                                    row,
+                                },
+                            );
+                        }
+                    }
                     if sign != "+" {
                         self.inline(reviews, Some((Side::Left, left)));
                     }
                     if sign != "-" {
                         self.inline(reviews, Some((Side::Right, right)));
                     }
+                }
+            } else if let Some(path) = raw
+                .strip_prefix("+++ ")
+                .or_else(|| raw.strip_prefix("--- "))
+                && let Some(file) = self.files.last_mut()
+                && path != "/dev/null"
+            {
+                let name = patch_path(path);
+                can_comment = name.is_some();
+                if let Some(name) = name {
+                    file.name = name;
                 }
             } else if !raw.starts_with("index ")
                 && !raw.starts_with("+++ ")
@@ -132,6 +195,33 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn comment_targets_follow_the_new_path_and_only_cover_source_rows() {
+        use super::super::Click;
+        let mut page = Page {
+            width: 40,
+            ..Default::default()
+        };
+        page.diff("diff --git a/a b/file b/name\n--- a/a\n+++ b/file b/name\t\n@@ -12,1 +34,1 @@\n-removed\n+added\n\\ No newline at end of file",
+            &mut ReviewIndex::new(&[],None));
+        assert_eq!(
+            page.files.first().map(|f| f.name.as_str()),
+            Some("file b/name")
+        );
+        let mut targets = page
+            .actions
+            .values()
+            .filter_map(|a| match a {
+                Click::Comment { line, side, .. } => Some((*line, *side)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        targets.sort_by_key(|(n, _)| *n);
+        assert_eq!(targets, [(12, Side::Left), (34, Side::Right)]);
+        assert_eq!(patch_path(r#""b/caf\303\251""#).as_deref(), Some("café"));
+        assert!(patch_path(r#""b/\033control""#).is_none());
+    }
+
     #[test]
     fn distinguishes_headers_from_content_and_wraps_wide_lines() {
         let mut page = Page {

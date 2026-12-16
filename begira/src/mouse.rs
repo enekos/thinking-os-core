@@ -13,6 +13,12 @@ pub(crate) enum Click {
     Key(KeyCode),
     Select(usize),
     Review(ReviewTarget),
+    Comment {
+        file: usize,
+        side: crate::github::reviews::Side,
+        line: u64,
+        row: usize,
+    },
     Resolution(usize),
     Diagram(usize),
     Merge(usize),

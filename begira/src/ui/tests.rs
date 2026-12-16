@@ -314,8 +314,8 @@ fn ci_states_and_errors_are_distinguishable_from_no_runs() -> Result<()> {
     press(&mut app, KeyCode::Char('i'))?;
     let view = render(&mut app, 70, 12)?;
     assert!(view.contains("Queued") && view.contains("macOS") && view.contains("Passed"));
-    if let Load::Ready(list) = &mut app.data.checks
-        && let Some(check) = list.first_mut()
+    if let Load::Ready(report) = &mut app.data.checks
+        && let Some(check) = report.checks.first_mut()
     {
         check.state = checks::State::Failed;
     }
@@ -323,7 +323,10 @@ fn ci_states_and_errors_are_distinguishable_from_no_runs() -> Result<()> {
     app.data.checks = Load::Error("Access denied".into());
     let view = render(&mut app, 70, 12)?;
     assert!(view.contains("CI unavailable") && !view.contains("No runs"));
-    app.data.checks = Load::Ready(vec![]);
+    app.data.checks = demo()?.data.checks;
+    if let Load::Ready(report) = &mut app.data.checks {
+        report.checks.clear();
+    }
     app.data.reviews = Load::Error("Reviews failed".into());
     let view = render(&mut app, 70, 12)?;
     assert!(view.contains("No runs") && view.contains("Reviews unavailable"));
@@ -811,5 +814,243 @@ fn double_click_does_not_confirm_a_newly_drawn_send_button() -> Result<()> {
     assert!(app.overlay.editing());
     press(&mut app, KeyCode::Esc)?;
     assert!(app.notice.is_none());
+    Ok(())
+}
+
+#[test]
+fn merge_control_follows_the_summary_and_stays_above_the_diff() -> Result<()> {
+    for width in [16, 28, 44, 80, 120] {
+        let mut app = demo()?;
+        let screen = render(&mut app, width, 24)?;
+        assert!(screen.contains("✓ Mergeable"), "{screen}");
+        if width >= 80 {
+            let mut rows = screen.lines();
+            for text in [
+                "2 files",
+                "Keep the last",
+                "abc12345",
+                "ready for review",
+                "Optional CI running",
+                "2 unresolved",
+            ] {
+                assert!(
+                    rows.next().is_some_and(|row| row.contains(text)),
+                    "{text} missing in {screen}"
+                );
+            }
+        }
+        press(&mut app, KeyCode::Char('d'))?;
+        let diff = render(&mut app, width, 10)?;
+        assert!(
+            diff.lines()
+                .nth(1)
+                .is_some_and(|row| row.contains("✓ Mergeable")),
+            "{diff}"
+        );
+        let top = app.top;
+        click_text(&mut app, &diff, "✓ Mergeable")?;
+        assert!(app.overlay.editing());
+        press(&mut app, KeyCode::Enter)?;
+        let panel = render(&mut app, width, 10)?;
+        assert!(
+            panel.contains("Merge #182?") && panel.contains("Squash") && panel.contains("abc12345"),
+            "{panel}"
+        );
+        press(&mut app, KeyCode::Tab)?;
+        press(&mut app, KeyCode::Esc)?;
+        assert_eq!(app.top, top);
+        assert!(render(&mut app, width, 10)?.contains("✓ Mergeable"));
+    }
+    Ok(())
+}
+
+#[test]
+fn merge_confirmation_freezes_navigation_and_demo_only_changes_local_state() -> Result<()> {
+    let mut app = App::new(
+        vec![Pr::parse("acme/harbor#182")?, Pr::parse("acme/harbor#42")?],
+        true,
+    )?;
+    let screen = render(&mut app, 76, 20)?;
+    click_text(&mut app, &screen, "M Merge")?;
+    let panel = render(&mut app, 76, 15)?;
+    assert!(panel.contains("abc12345  →  main") && panel.contains("Demo only"));
+    click_text(&mut app, &panel, "Tab change")?;
+    assert!(render(&mut app, 76, 15)?.contains("Merge commit"));
+    press(&mut app, KeyCode::Right)?;
+    press(&mut app, KeyCode::Char(']'))?;
+    assert_eq!(app.selected, 0);
+    let confirm = render(&mut app, 76, 15)?;
+    assert!(confirm.contains("Rebase and merge"));
+    click_text(&mut app, &confirm, "y Merge")?;
+    let merged = render(&mut app, 76, 15)?;
+    assert!(
+        merged.contains("Merged locally") && !merged.contains("M Merge"),
+        "{merged}"
+    );
+    press(&mut app, KeyCode::Char('M'))?;
+    assert!(!render(&mut app, 76, 15)?.contains("y Merge"));
+    Ok(())
+}
+
+#[test]
+fn blocked_and_unknown_states_explain_why_and_never_ask_for_confirmation() -> Result<()> {
+    for (from, to, reason) in [
+        ("UNSTABLE", "DIRTY", "Resolve merge conflicts"),
+        ("UNSTABLE", "BLOCKED", "Branch rules unmet"),
+        ("UNSTABLE", "UNKNOWN", "Waiting for GitHub"),
+        ("WRITE", "READ", "Write access required"),
+        ("OPEN", "CLOSED", "Reopen this PR"),
+        ("OPEN", "MERGED", "Already merged"),
+        (
+            "\"isDraft\":false",
+            "\"isDraft\":true",
+            "mark ready for review",
+        ),
+        (
+            "\"isInMergeQueue\":false",
+            "\"isInMergeQueue\":true",
+            "Already in the merge queue",
+        ),
+        (
+            "\"isMergeQueueEnabled\":false",
+            "\"isMergeQueueEnabled\":true",
+            "Use the merge queue",
+        ),
+    ] {
+        let mut app = demo()?;
+        let response = include_str!("../demo-checks.json").replace(from, to);
+        app.data.checks = Load::Ready(checks::parse(&response)?);
+        let screen = render(&mut app, 90, 16)?;
+        assert!(
+            screen.contains(reason) && !screen.contains("M Merge"),
+            "{screen}"
+        );
+        press(&mut app, KeyCode::Char('M'))?;
+        press(&mut app, KeyCode::Char('y'))?;
+        let details = render(&mut app, 50, 12)?;
+        assert!(
+            details.contains(reason) && !details.contains("y Merge"),
+            "{details}"
+        );
+    }
+    let mut app = demo()?;
+    app.stale = true;
+    assert!(render(&mut app, 65, 16)?.contains("Cached data"));
+    app.stale = false;
+    app.data.checks = Load::Error("Access denied".into());
+    let screen = render(&mut app, 44, 16)?;
+    click_text(&mut app, &screen, "M Why?")?;
+    let details = render(&mut app, 44, 16)?;
+    assert!(
+        details.contains("Access denied") && !details.contains("y Merge"),
+        "{details}"
+    );
+    Ok(())
+}
+
+#[test]
+fn diff_click_adds_multiple_private_comments_then_submits_once() -> Result<()> {
+    let mut app = demo()?;
+    render(&mut app, 86, 60)?;
+    press(&mut app, KeyCode::Char('d'))?;
+    for (index, (source, heading, comment, save)) in [
+        (
+            "cache.clear();",
+            "old L27 · src/cache.rs",
+            "Keep this?",
+            "y Start review",
+        ),
+        (
+            "assert_eq!(cache.current()",
+            "new L46 · tests/cache.rs",
+            "Cover an empty cache",
+            "y Add to review",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let view = render(&mut app, 86, 60)?;
+        click_text(&mut app, &view, source)?;
+        let compose = render(&mut app, 86, 12)?;
+        assert!(
+            compose.contains(heading) && compose.contains("Tab preview"),
+            "{compose}"
+        );
+        press(&mut app, KeyCode::Tab)?;
+        app.handle(Event::Paste(comment.into()))?;
+        press(&mut app, KeyCode::Char('y'))?;
+        press(&mut app, KeyCode::Backspace)?;
+        let typed = render(&mut app, 86, 12)?;
+        assert!(typed.contains(comment), "{typed}");
+        click_text(&mut app, &typed, "Tab preview")?;
+        let preview = render(&mut app, 86, 12)?;
+        assert!(
+            preview.contains(comment) && !preview.contains("y Submit"),
+            "{preview}"
+        );
+        click_text(&mut app, &preview, save)?;
+        assert!(matches!(app.overlay, Overlay::None));
+        let view = render(&mut app, 86, 60)?;
+        assert!(
+            view.contains(&format!("R Submit ({})", index + 1)),
+            "{view}"
+        );
+    }
+    let view = render(&mut app, 86, 60)?;
+    click_text(&mut app, &view, "R Submit (2)")?;
+    let review = render(&mut app, 76, 15)?;
+    for item in [
+        "2 pending",
+        "src/cache.rs:27",
+        "cache.clear();",
+        "Keep this?",
+        "tests/cache.rs:46",
+        "Cover an empty cache",
+    ] {
+        assert!(review.contains(item), "{item} in {review}");
+    }
+    press(&mut app, KeyCode::Esc)?;
+    press(&mut app, KeyCode::Char('R'))?;
+    press(&mut app, KeyCode::Tab)?;
+    press(&mut app, KeyCode::Tab)?;
+    press(&mut app, KeyCode::Char('y'))?;
+    assert!(render(&mut app, 76, 15)?.contains("add a summary"));
+    press(&mut app, KeyCode::Char('e'))?;
+    app.handle(Event::Paste("One more test, please.".into()))?;
+    press(&mut app, KeyCode::Tab)?;
+    let confirm = render(&mut app, 76, 15)?;
+    assert!(confirm.contains("Request changes") && confirm.contains("One more test, please."));
+    click_text(&mut app, &confirm, "y Submit")?;
+    let done = render(&mut app, 76, 15)?;
+    assert!(
+        done.contains("Review submitted") && !done.contains("R Submit ("),
+        "{done}"
+    );
+    Ok(())
+}
+
+#[test]
+fn wrapped_context_click_keeps_coordinates_and_cancel_is_private() -> Result<()> {
+    let mut app = demo()?;
+    app.data.patch=Load::Ready("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -11 +20 @@\n abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\n".into());
+    render(&mut app, 32, 14)?;
+    press(&mut app, KeyCode::Char('d'))?;
+    let screen = render(&mut app, 32, 14)?;
+    click_text(&mut app, &screen, "RSTUVW")?;
+    let view = render(&mut app, 32, 12)?;
+    assert!(view.contains("new L20 · a"), "{view}");
+    app.handle(Event::Paste("why?\r\nR q M y é".into()))?;
+    press(&mut app, KeyCode::Left)?;
+    press(&mut app, KeyCode::Delete)?;
+    press(&mut app, KeyCode::Tab)?;
+    let panel = render(&mut app, 36, 12)?;
+    assert!(
+        panel.contains("why?") && panel.contains("R q M y") && !panel.contains("é"),
+        "{panel}"
+    );
+    press(&mut app, KeyCode::Esc)?;
+    press(&mut app, KeyCode::Char('R'))?;
+    assert!(render(&mut app, 48, 14)?.contains("Click a diff line"));
     Ok(())
 }

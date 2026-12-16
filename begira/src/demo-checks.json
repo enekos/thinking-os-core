@@ -1,6 +1,11 @@
-[{"data":{"repository":{"pullRequest":{"commits":{"nodes":[{"commit":{"oid":"demo","statusCheckRollup":{"contexts":{"totalCount":4,"nodes":[
-  {"__typename":"CheckRun","name":"Unit tests · Linux","status":"COMPLETED","conclusion":"SUCCESS"},
-  {"__typename":"CheckRun","name":"Unit tests · macOS","status":"IN_PROGRESS","conclusion":null},
-  {"__typename":"CheckRun","name":"Build release","status":"QUEUED","conclusion":null},
-  {"__typename":"StatusContext","context":"Lint","state":"SUCCESS"}
+[{"data":{"repository":{"viewerPermission":"WRITE","viewerDefaultMergeMethod":"SQUASH",
+"mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":true,
+"pullRequest":{"headRefOid":"abc1234567890123456789012345678901234567","baseRefName":"main",
+"state":"OPEN","isDraft":false,"isInMergeQueue":false,"isMergeQueueEnabled":false,
+"mergeable":"MERGEABLE","mergeStateStatus":"UNSTABLE","reviewDecision":null,"canBeRebased":true,
+"commits":{"nodes":[{"commit":{"oid":"abc1234567890123456789012345678901234567","statusCheckRollup":{"contexts":{"totalCount":4,"nodes":[
+  {"isRequired":false,"__typename":"CheckRun","name":"Unit tests · Linux","status":"COMPLETED","conclusion":"SUCCESS"},
+  {"isRequired":false,"__typename":"CheckRun","name":"Unit tests · macOS","status":"IN_PROGRESS","conclusion":null},
+  {"isRequired":false,"__typename":"CheckRun","name":"Build release","status":"QUEUED","conclusion":null},
+  {"isRequired":false,"__typename":"StatusContext","context":"Lint","state":"SUCCESS"}
 ]}}}}]}}}}}]

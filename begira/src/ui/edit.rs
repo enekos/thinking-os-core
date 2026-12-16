@@ -504,6 +504,10 @@ impl Edit {
 
 impl App {
     pub(super) fn request_approval(&mut self, from_reviews: Option<usize>) {
+        if matches!(&self.data.draft, Load::Ready(draft) if draft.count().is_some()) {
+            self.notice = Some("Pending review · R to choose a verdict and submit".into());
+            return;
+        }
         let (Some(pr), Load::Ready(info)) = (self.prs.get(self.selected), &self.data.details)
         else {
             self.notice = Some("PR details required · r retry".into());
