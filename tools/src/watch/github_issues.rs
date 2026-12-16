@@ -1,6 +1,6 @@
 //! GitHub Issues, independently fetched/seeded from PRs and Linear.
 use crate::kg::{self, Edge, Node, Ontology, Paths};
-use crate::watch::events::Event;
+use crate::watch::events::{Event, Evidence, IssueLink, Kind, Source};
 use crate::watch::model::{Issue, Snapshot};
 use crate::watch::{gh, linear};
 use serde_json::Value;
@@ -174,7 +174,23 @@ pub fn diff(prev: &Snapshot, curr: &Snapshot) -> Vec<Event> {
         issues: curr.github_issues.clone(),
         ..Snapshot::default()
     };
-    linear::diff(&before, &after, &curr.taken_at)
+    let mut events = linear::diff(&before, &after, &curr.taken_at);
+    for event in &mut events {
+        event.source = Source::GithubIssue;
+    }
+    events
+}
+
+pub fn annotate_merges(events: &mut [Event], snap: &Snapshot) {
+    for event in events.iter_mut().filter(|e| e.kind == Kind::Merged) {
+        for issue in snap.github_issues.values().filter(|i| i.prs.contains(&event.subject)) {
+            event.issues.push(IssueLink {
+                id: issue.id.clone(),
+                evidence: Evidence::GithubReference,
+                state: Some(issue.state.clone()),
+            });
+        }
+    }
 }
 
 pub fn graph(

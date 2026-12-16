@@ -6,19 +6,47 @@ minutes — a systemd user timer on Linux (`thinking-os-zaindu.timer`), launchd
 on macOS. It is read-only against GitHub and Linear, writes nothing outside the
 wiki, and sends no notifications.
 
-Three searches, one snapshot, a diff:
+## Storage and recovery
 
-```
-my open PRs  +  my merged PRs  +  PRs awaiting my review
-   (+ assigned GitHub Issues; my Linear issues when os.yaml has `linear:`)
-        │
-        └─ diff vs scripts/.gh-watch-state.json  (gitignored)
-              ├─ graph/events/YYYY-MM.tsv  the ledger — append-only, one file a month
-              ├─ inbox/events/<date>.md    proposals — one unchecked box each
-              └─ graph/raw/watch.json      a fusion source, like any extractor
+`graph/events.sqlite3` is local to each wiki. The first complete observation of
+each source seeds it, even for an empty list. A failed or truncated source
+keeps its last complete baseline. Concurrent writers report a busy poll.
+
+- `events` stores each observed transition and its graph ID, scope, source,
+  title, URL and detail. UTC timestamps record observation time. Integer IDs
+  break ties in poll order. `event_issues` links merges to issues and records
+  the evidence and issue state observed at merge time.
+- `watch_state` stores one replaceable snapshot. A single transaction commits
+  this checkpoint, the event batch and the `pending_proposals` queue.
+- After commit, the watcher updates `graph/raw/watch.json` and
+  `graph/raw/github-issues.json` for fusion. It delivers actionable changes to
+  `inbox/events/YYYY-MM-DD.md`. Keep the hidden event marker when editing a
+  checkbox so a retry can recognize it. A failed write is retried at the
+  beginning of the next poll, even if the remote fetch fails.
+- The timer logs counts and warnings. Hourly Git commits include proposals
+  and generated graph files. The database, journals and lock stay local.
+- The SQLite cutover starts fresh. Existing TSVs, archives and
+  `scripts/.gh-watch-state.json` are left untouched. `--root` selects a wiki
+  and its database. The former `--state` override is gone.
+
+Schedule an independent backup outside the checkout. With the optional
+SQLite CLI, use a fresh destination in a private backup directory.
+
+```bash
+umask 077
+mkdir -p "$HOME/.local/share/thinking-os/backups"
+file="$HOME/.local/share/thinking-os/backups/events-$(date -u +%Y%m%dT%H%M%SZ).sqlite3"
+sqlite3 -readonly graph/events.sqlite3 ".backup '$file'"
+sqlite3 -readonly "$file" 'PRAGMA integrity_check; PRAGMA foreign_key_check;'
 ```
 
-"My" is `me.github` in `os.yaml`.
+Expect only `ok`. Test the copy in a temporary wiki at `graph/events.sqlite3`
+with `zaindu status --root DIR` and `zaindu events --root DIR`. To restore,
+pause the timer and close readers, move the current database and sidecars
+aside, and install the verified copy. Review `zaindu poll --dry-run` before
+resuming. A backup can only recover history through its snapshot time.
+
+## Observations
 
 Seven event kinds: `pr.merged`, `pr.approved`, `pr.changes_requested`,
 `pr.checks_red`, `pr.checks_green`, `pr.closed`, `pr.review_requested`.
@@ -32,14 +60,17 @@ state Linear still has it in — see `linear.md`.
 ```bash
 zaindu poll --dry-run     # what would fire, touching nothing
 zaindu poll --seed        # first run: record the current state, emit nothing
-zaindu events --kind merged
+zaindu events --kind merged --limit 40
+zaindu events --subject 'gh:acme/app#42' --since 2026-12-01
+zaindu events --subject 'gh:acme/app/issues/42'
+zaindu events --subject APP-42
 zaindu proposals          # today's open boxes
 zaindu status             # the watched set: PRs, then open issues by priority
 ```
 
-After each poll, `scripts/autocommit.sh` commits the machine-written paths
-(ledgers, generated views, `wiki-*.tsv`) at most once an hour, only on the
-default branch, never pushing. Your pages and staged work are left alone.
+Filters combine. The date is inclusive at UTC midnight. The command prints
+the latest matching events in chronological order, 40 by default. Green checks
+and plain issue state changes appear in the database timeline only.
 
 Three rules this obeys:
 

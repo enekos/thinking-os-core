@@ -76,8 +76,10 @@ case '$tool' in
     ;;
   zaindu)
     if [ "\${1:-}" = poll ]; then
-      mkdir -p "\$root/scripts"
-      : > "\$root/scripts/.gh-watch-state.json"
+      mkdir -p "\$root/graph"
+      : > "\$root/graph/events.sqlite3"
+      : > "\$root/graph/events.sqlite3-journal"
+      : > "\$root/graph/events.sqlite3.lock"
     fi
     printf 'poll complete\\n'
     ;;
@@ -133,6 +135,17 @@ case "$(readlink "$TEST_HOME/.claude/skills/graph")" in
 esac
 assert_file "$TEST_HOME/wiki/graph/ontology.yaml"
 assert_file "$TEST_HOME/config/install.conf"
+check_event_files() {
+  for suffix in '' -journal -shm -wal .lock; do
+    git -C "$TEST_HOME/wiki" check-ignore -q "graph/events.sqlite3$suffix" || fail "unignored SQLite file $suffix"
+  done
+  [ -z "$(git -C "$TEST_HOME/wiki" ls-files 'graph/events.sqlite3*')" ] || fail 'SQLite files tracked'
+}
+check_event_files
+printf 'local-ignore\n' > "$TEST_HOME/wiki/.gitignore"
+printf '\n# custom timer hook\n' >> "$TEST_HOME/wiki/scripts/zaindu-poll.sh"
+mkdir -p "$TEST_HOME/wiki/graph/events"
+printf 'history\n' > "$TEST_HOME/wiki/graph/events/2026-01.tsv"
 run_installed "$TEST_HOME/bin/sare" --version | grep -q '0.0.1' || fail 'wrong initial tool version'
 case "$(run_installed "$TEST_HOME/bin/thinking-os" version)" in
   *v0.0.1*) ;;
@@ -160,6 +173,11 @@ run_installed "$TEST_HOME/bin/thinking-os" update > "$TEMP_DIR/update.log" 2>&1 
 }
 run_installed "$TEST_HOME/bin/sare" --version | grep -q '0.0.2' || fail 'update did not activate the new tool'
 assert_file "$TEST_HOME/wiki/concepts/upstream-new.md"
+check_event_files
+grep -qx 'local-ignore' "$TEST_HOME/wiki/.gitignore" || fail 'removed local ignores'
+grep -q 'custom timer hook' "$TEST_HOME/wiki/scripts/zaindu-poll.sh" || fail 'lost custom timer hook'
+grep -qx history "$TEST_HOME/wiki/graph/events/2026-01.tsv" || fail 'changed historical events'
+[ -z "$(git -C "$TEST_HOME/wiki" ls-files 'graph/events/*')" ] || fail 'autocommit still includes legacy history'
 [ "$(cat "$TEST_HOME/wiki/notes.md")" = 'personal notes' ] || fail 'update changed a personal page'
 [ "$(cat "$TEST_HOME/wiki/CLAUDE.md")" = 'personal instructions' ] || fail 'update overwrote CLAUDE.md'
 [ "$(cat "$TEST_HOME/.claude/skills/setup/local.txt")" = 'local skill' ] || fail 'update replaced a local skill'

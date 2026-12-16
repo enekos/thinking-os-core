@@ -17,7 +17,7 @@ that is the only installation path that needs Rust.
 | Binary | Module | Job |
 |---|---|---|
 | `sare` | `src/sare/` | extract · fuse · serve · retype · viz — the pipeline |
-| `zaindu` | `src/watch/` | poll GitHub, diff, write ledger + proposals |
+| `zaindu` | `src/watch/` | poll GitHub and Linear, commit to SQLite, deliver proposals |
 | `ikusi` | `src/ikusi/` | the viewer on `127.0.0.1:4747` |
 
 The library crate is `os`: `kg` (ontology, frontmatter, TSV, Node/Edge),
@@ -26,4 +26,4 @@ The library crate is `os`: `kg` (ontology, frontmatter, TSV, Node/Edge),
 (`default-features = false`) — no ORM, no async runtime. The first build needs
 network to fetch it. Published release users do not build this dependency.
 
-Source toolchain: Rust ≥ 1.85 (edition 2024).
+Source toolchain: Rust ≥ 1.100 (edition 2024, required by sutegi) and a C compiler for bundled SQLite via `rusqlite`.

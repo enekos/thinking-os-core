@@ -10,7 +10,7 @@ The discipline's pipeline, mapped onto the code that runs it. Model the domain
 | 3 ontology | `graph/ontology.yaml` | node types + relations, domain and range |
 | 4 entities | `sare extract pages/git/github/linear` | nodes, one extractor per owner |
 | 5 relations | same pass | edges, constrained to the ontology's list |
-| 6 events | `zaindu` → `graph/events/` | GitHub transitions as an append-only ledger |
+| 6 events | `zaindu` → `graph/events.sqlite3` | GitHub and Linear transitions with indexed history |
 | 7 quality gate | `sare fuse` | domain/range, cardinality, danglers → `raw/rejected.tsv` |
 | 8 fusion | `sare fuse` | alias map, conflict policy, node-attribute merge |
 | 9 serve | `sare serve` | 4 markdown views + `hop`/`why` for agents |
@@ -35,9 +35,8 @@ read by date. They are nodes with almost no edges, and that is correct.
 Property graph, stored as TSV. Chosen over the alternatives because:
 
 - **RDF/Turtle** buys interop this graph has no consumer for.
-- **SQLite or Neo4j** buys indexes a graph of a few thousand nodes does not
-  need, and costs the thing that matters most: `git diff` on `wiki-edges.tsv`
-  shows exactly which facts a change added or removed. Only the wiki's own
+- **Git history** for `wiki-edges.tsv` shows exactly which facts a page change
+  added or removed. SQLite handles the separate watcher history. Only the wiki's own
   claims (prov `page`/`legacy`) are tracked; the full `nodes.tsv`/`edges.tsv`
   are gitignored because most of them mirror GitHub, which keeps its own
   history, and they churn on every build.
@@ -123,8 +122,8 @@ ontology is wrong — or that pages carry genuinely broken `[[links]]`.
 
 ## What is deliberately missing
 
-- **Events beyond GitHub.** zaindu models PR transitions; nothing else is a
-  first-class event. `log.md` and `briefings/` hold the rest as prose.
+- **Wiki edit events.** zaindu watches PRs and issues. `log.md` and
+  `briefings/` hold the rest as prose.
 - **Embeddings and link prediction.** At this size, `grep` and a 2-hop
   traversal beat anything a model would infer.
 - **LLM extraction from prose.** Dependencies stated in sentences become typed

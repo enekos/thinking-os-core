@@ -20,7 +20,7 @@ belongs in a skill reference.
 CLAUDE.md  README.md  Makefile  os.yaml (me.github, github_issues, linear)  log.md (append-only)  index.md (GENERATED)
 graph/      ontology.yaml · services.tsv (hand-kept) · wiki-{nodes,edges}.tsv (GENERATED, tracked)
             nodes.tsv/edges.tsv (GENERATED, gitignored — full graph incl. GitHub)
-            events/YYYY-MM.tsv (zaindu ledger) · raw/ (gitignored) · views/ (GENERATED)
+            events.sqlite3 (local history and watcher state) · raw/ (gitignored) · views/ (GENERATED)
 projects/ tasks/ attempts/ tests/       project + coding-memory node bodies
 concepts/ decisions/ people/            curated knowledge node bodies
 briefings/  past /today output       sources/  IMMUTABLE ingested material
@@ -124,5 +124,5 @@ sources:
 - **Don't invent state.** Unknown → `status: unknown`.
 - **Respect dormant.** `projects/dormant.md` is the catch-all; promote on real activity.
 - **Fan out only where work splits** into pieces that never read each other's results.
-- **Commit small.** Commit pages after each ingest. Ledgers and generated files
+- **Commit small.** Commit pages after each ingest. Inbox proposals and generated files
   commit themselves hourly (`scripts/autocommit.sh`, run by the zaindu timer).

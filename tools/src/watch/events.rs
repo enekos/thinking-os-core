@@ -1,8 +1,5 @@
 use crate::watch::model::{Checks, Lifecycle, Pr, Review, Snapshot};
 use std::fmt;
-use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -57,18 +54,17 @@ impl Kind {
     }
 
     pub fn parse(tag: &str) -> Option<Kind> {
-        KINDS
-            .into_iter()
-            .find(|k| k.tag() == tag || k.tag().split_once('.').is_some_and(|(_, short)| short == tag))
+        KINDS.into_iter().find(|k| {
+            k.tag() == tag
+                || k.tag()
+                    .split_once('.')
+                    .is_some_and(|(_, short)| short == tag)
+        })
     }
 
     /// A recovery and a plain state move are timeline, not work.
     pub fn actionable(self) -> bool {
         !matches!(self, Kind::ChecksGreen | Kind::IssueState)
-    }
-
-    pub fn is_issue(self) -> bool {
-        self.tag().starts_with("issue.")
     }
 }
 
@@ -78,47 +74,87 @@ impl fmt::Display for Kind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    GithubPr,
+    GithubIssue,
+    LinearIssue,
+}
+
+impl Source {
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::GithubPr => "github_pr",
+            Self::GithubIssue => "github_issue",
+            Self::LinearIssue => "linear_issue",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Evidence {
+    GithubReference,
+    LinearAttachment,
+    Title,
+    Branch,
+}
+
+impl Evidence {
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::GithubReference => "github_reference",
+            Self::LinearAttachment => "linear_attachment",
+            Self::Title => "title",
+            Self::Branch => "branch",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueLink {
+    pub id: String,
+    pub evidence: Evidence,
+    pub state: Option<String>,
+}
+
+impl fmt::Display for IssueLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.id)?;
+        if let Some(state) = &self.state {
+            write!(f, " ({state})")?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event {
     pub ts: String,
     pub kind: Kind,
     pub subject: String,
-    pub repo: String,
+    pub source: Source,
+    pub scope: String,
+    pub issues: Vec<IssueLink>,
     pub title: String,
     pub url: String,
     pub detail: String,
 }
 
-pub const COLS: [&str; 7] = ["ts", "kind", "subject", "repo", "title", "url", "detail"];
-
-fn clean(value: &str) -> String {
-    value
-        .chars()
-        .map(|c| if c == '\t' || c == '\n' || c == '\r' { ' ' } else { c })
-        .collect::<String>()
-        .trim()
-        .to_string()
-}
-
 impl Event {
-    pub fn row(&self) -> String {
-        [
-            &self.ts,
-            self.kind.tag(),
-            &self.subject,
-            &self.repo,
-            &self.title,
-            &self.url,
-            &self.detail,
-        ]
-        .iter()
-        .map(|f| clean(f))
-        .collect::<Vec<_>>()
-        .join("\t")
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.detail.is_empty() {
+            parts.push(self.detail.clone());
+        }
+        parts.extend(self.issues.iter().map(ToString::to_string));
+        parts.join(" · ")
     }
 
     pub fn slug(&self) -> String {
-        self.subject.strip_prefix("gh:").unwrap_or(&self.subject).to_string()
+        self.subject
+            .strip_prefix("gh:")
+            .unwrap_or(&self.subject)
+            .to_string()
     }
 
     fn of(ts: &str, kind: Kind, pr: &Pr, detail: String) -> Event {
@@ -126,7 +162,9 @@ impl Event {
             ts: ts.to_string(),
             kind,
             subject: pr.id.clone(),
-            repo: pr.nwo().to_string(),
+            source: Source::GithubPr,
+            scope: pr.repo.clone(),
+            issues: Vec::new(),
             title: pr.title.clone(),
             url: pr.url.clone(),
             detail,
@@ -153,7 +191,9 @@ pub fn diff(prev: &Snapshot, curr: &Snapshot, win: &Window) -> Vec<Event> {
     for pr in curr.sorted() {
         let was = prev.prs.get(&pr.id);
         if pr.mine {
-            let was_merged = was.map(|p| p.lifecycle == Lifecycle::Merged).unwrap_or(false);
+            let was_merged = was
+                .map(|p| p.lifecycle == Lifecycle::Merged)
+                .unwrap_or(false);
             if pr.lifecycle == Lifecycle::Merged && !was_merged {
                 let detail = if pr.merged_by.is_empty() {
                     String::new()
@@ -162,9 +202,16 @@ pub fn diff(prev: &Snapshot, curr: &Snapshot, win: &Window) -> Vec<Event> {
                 };
                 out.push(Event::of(&win.ts, Kind::Merged, pr, detail));
             }
-            let was_closed = was.map(|p| p.lifecycle == Lifecycle::Closed).unwrap_or(false);
+            let was_closed = was
+                .map(|p| p.lifecycle == Lifecycle::Closed)
+                .unwrap_or(false);
             if pr.lifecycle == Lifecycle::Closed && !was_closed {
-                out.push(Event::of(&win.ts, Kind::Closed, pr, "closed unmerged".into()));
+                out.push(Event::of(
+                    &win.ts,
+                    Kind::Closed,
+                    pr,
+                    "closed unmerged".into(),
+                ));
             }
 
             if pr.lifecycle == Lifecycle::Open {
@@ -188,7 +235,12 @@ pub fn diff(prev: &Snapshot, curr: &Snapshot, win: &Window) -> Vec<Event> {
                 }
                 let was_checks = was.map(|p| p.checks).unwrap_or(Checks::Unknown);
                 if pr.checks == Checks::Red && was_checks != Checks::Red {
-                    out.push(Event::of(&win.ts, Kind::ChecksRed, pr, pr.failing.join(", ")));
+                    out.push(Event::of(
+                        &win.ts,
+                        Kind::ChecksRed,
+                        pr,
+                        pr.failing.join(", "),
+                    ));
                 }
                 if pr.checks == Checks::Green && was_checks == Checks::Red {
                     out.push(Event::of(&win.ts, Kind::ChecksGreen, pr, String::new()));
@@ -213,101 +265,14 @@ pub fn diff(prev: &Snapshot, curr: &Snapshot, win: &Window) -> Vec<Event> {
                 && pr.lifecycle == Lifecycle::Open
                 && pr.updated.as_str() >= win.merged_from.as_str();
             if gone && watchable {
-                out.push(Event::of(&win.ts, Kind::Closed, pr, "closed unmerged".into()));
+                out.push(Event::of(
+                    &win.ts,
+                    Kind::Closed,
+                    pr,
+                    "closed unmerged".into(),
+                ));
             }
         }
-    }
-    out
-}
-
-/// The ledger is one file per month, `graph/events/YYYY-MM.tsv`, named by each
-/// event's own timestamp. A single `events.tsv` grew without bound — 615 KB in
-/// two months — and every reader and every diff paid for all of it.
-pub fn ledger_dir(root: &Path) -> PathBuf {
-    root.join("graph/events")
-}
-
-pub fn ledger_for(root: &Path, ts: &str) -> PathBuf {
-    let month = ts.get(..7).unwrap_or("unknown");
-    ledger_dir(root).join(format!("{month}.tsv"))
-}
-
-/// Appends each event to its month's file and returns each file touched with
-/// how many rows it gained, in first-touched order.
-pub fn append_monthly(root: &Path, events: &[Event]) -> std::io::Result<Vec<(PathBuf, usize)>> {
-    let mut groups: Vec<(PathBuf, Vec<Event>)> = Vec::new();
-    for e in events {
-        let path = ledger_for(root, &e.ts);
-        match groups.iter_mut().find(|(p, _)| *p == path) {
-            Some((_, group)) => group.push(e.clone()),
-            None => groups.push((path, vec![e.clone()])),
-        }
-    }
-    for (path, group) in &groups {
-        append(path, group)?;
-    }
-    Ok(groups.into_iter().map(|(p, g)| (p, g.len())).collect())
-}
-
-/// Every month's ledger, oldest first.
-pub fn read_all(root: &Path) -> Vec<Event> {
-    let mut files: Vec<PathBuf> = match fs::read_dir(ledger_dir(root)) {
-        Ok(entries) => entries
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x == "tsv"))
-            .collect(),
-        Err(_) => return Vec::new(),
-    };
-    files.sort();
-    files.iter().flat_map(|p| read(p)).collect()
-}
-
-pub fn append(path: &Path, events: &[Event]) -> std::io::Result<()> {
-    if events.is_empty() {
-        return Ok(());
-    }
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let fresh = !path.exists() || fs::metadata(path)?.len() == 0;
-    let mut fh = fs::OpenOptions::new().create(true).append(true).open(path)?;
-    if fresh {
-        writeln!(fh, "{}", COLS.join("\t"))?;
-    }
-    for e in events {
-        writeln!(fh, "{}", e.row())?;
-    }
-    Ok(())
-}
-
-pub fn read(path: &Path) -> Vec<Event> {
-    let text = match fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(_) => return Vec::new(),
-    };
-    let mut out = Vec::new();
-    for line in text.lines().skip(1) {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let f: Vec<&str> = line.split('\t').collect();
-        if f.len() < 3 {
-            continue;
-        }
-        let kind = match Kind::parse(f[1]) {
-            Some(k) => k,
-            None => continue,
-        };
-        let at = |i: usize| f.get(i).copied().unwrap_or("").to_string();
-        out.push(Event {
-            ts: at(0),
-            kind,
-            subject: at(2),
-            repo: at(3),
-            title: at(4),
-            url: at(5),
-            detail: at(6),
-        });
     }
     out
 }
@@ -351,7 +316,11 @@ mod tests {
         let mut approved = open.clone();
         approved.review = Review::Approved;
         approved.review_by = vec!["mohammed-ali-1".into()];
-        let events = diff(&snapshot(&[open]), &snapshot(&[approved.clone()]), &window());
+        let events = diff(
+            &snapshot(&[open]),
+            &snapshot(&[approved.clone()]),
+            &window(),
+        );
         assert_eq!(kinds(&events), vec![Kind::Approved]);
         assert_eq!(events[0].detail, "@mohammed-ali-1");
 
@@ -369,11 +338,19 @@ mod tests {
         red.checks = Checks::Red;
         red.failing = vec!["ci/circleci: test".into()];
 
-        let down = diff(&snapshot(std::slice::from_ref(&green)), &snapshot(std::slice::from_ref(&red)), &window());
+        let down = diff(
+            &snapshot(std::slice::from_ref(&green)),
+            &snapshot(std::slice::from_ref(&red)),
+            &window(),
+        );
         assert_eq!(kinds(&down), vec![Kind::ChecksRed]);
         assert_eq!(down[0].detail, "ci/circleci: test");
 
-        let still = diff(&snapshot(&[red.clone()]), &snapshot(&[red.clone()]), &window());
+        let still = diff(
+            &snapshot(&[red.clone()]),
+            &snapshot(&[red.clone()]),
+            &window(),
+        );
         assert!(still.is_empty());
 
         let up = diff(&snapshot(&[red]), &snapshot(&[green]), &window());
@@ -393,7 +370,11 @@ mod tests {
     #[test]
     fn a_pr_that_vanishes_from_an_otherwise_complete_poll_was_closed() {
         let open = pr("join-com/data", 7100, "chore: obsolete");
-        let events = diff(&snapshot(std::slice::from_ref(&open)), &snapshot(&[]), &window());
+        let events = diff(
+            &snapshot(std::slice::from_ref(&open)),
+            &snapshot(&[]),
+            &window(),
+        );
         assert_eq!(kinds(&events), vec![Kind::Closed]);
 
         let mut stale = open;
@@ -422,7 +403,11 @@ mod tests {
         assert_eq!(kinds(&events), vec![Kind::ReviewRequested]);
         assert_eq!(events[0].detail, "@colleague");
 
-        let again = diff(&snapshot(&[theirs.clone()]), &snapshot(&[theirs]), &window());
+        let again = diff(
+            &snapshot(&[theirs.clone()]),
+            &snapshot(&[theirs]),
+            &window(),
+        );
         assert!(again.is_empty());
     }
 
@@ -434,55 +419,32 @@ mod tests {
         after.lifecycle = Lifecycle::Merged;
         after.checks = Checks::Green;
         after.review = Review::Approved;
-        assert_eq!(kinds(&diff(&snapshot(&[before]), &snapshot(&[after]), &window())), vec![Kind::Merged]);
+        assert_eq!(
+            kinds(&diff(&snapshot(&[before]), &snapshot(&[after]), &window())),
+            vec![Kind::Merged]
+        );
     }
 
     #[test]
-    fn the_ledger_round_trips_and_tabs_never_reach_it() {
-        let dir = std::env::temp_dir().join(format!("zaindu-ledger-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("graph/events.tsv");
-        let mut messy = pr("join-com/data", 7276, "fix:\tan\nawkward\ttitle");
-        messy.lifecycle = Lifecycle::Merged;
-        let events = diff(&snapshot(&[pr("join-com/data", 7276, "x")]), &snapshot(&[messy]), &window());
-
-        append(&path, &events).expect("writes");
-        append(&path, &events).expect("appends");
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(text.lines().next().unwrap(), COLS.join("\t"));
-        assert_eq!(text.lines().count(), 3);
-        for line in text.lines().skip(1) {
-            assert_eq!(line.split('\t').count(), COLS.len());
+    fn database_accepts_every_canonical_tag_and_preserves_text() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        for kind in KINDS {
+            let source = if kind.tag().starts_with("pr.") {
+                Source::GithubPr
+            } else {
+                Source::LinearIssue
+            };
+            let title = "fix:\tfirst\nline → ✓";
+            let back: String = db
+                .query_row(
+                    "INSERT INTO events(observed_at,source,kind,subject_id,title,url,detail)
+                 VALUES ('2026-11-30T12:34:56Z',?1,?2,'subject',?3,'','') RETURNING title",
+                    rusqlite::params![source.tag(), kind.tag(), title],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(back, title);
         }
-        let back = read(&path);
-        assert_eq!(back.len(), 2);
-        assert_eq!(back[0].kind, Kind::Merged);
-        assert_eq!(back[0].title, "fix: an awkward title");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_ledger_splits_by_month_and_reads_back_in_order() {
-        let root = std::env::temp_dir().join(format!("zaindu-monthly-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let mut merged = pr("join-com/data", 7276, "x");
-        merged.lifecycle = Lifecycle::Merged;
-        let mut events = diff(&snapshot(&[pr("join-com/data", 7276, "x")]), &snapshot(&[merged]), &window());
-        let mut later = events[0].clone();
-        events[0].ts = "2026-10-31T23:59:00Z".into();
-        later.ts = "2026-11-01T00:01:00Z".into();
-        events.push(later);
-
-        let touched = append_monthly(&root, &events).expect("writes");
-        assert_eq!(touched, vec![(ledger_for(&root, "2026-10"), 1), (ledger_for(&root, "2026-11"), 1)]);
-        let back = read_all(&root);
-        let stamps: Vec<&str> = back.iter().map(|e| e.ts.as_str()).collect();
-        assert_eq!(stamps, ["2026-10-31T23:59:00Z", "2026-11-01T00:01:00Z"]);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn reading_a_ledger_that_does_not_exist_is_empty_not_a_crash() {
-        assert!(read(std::path::Path::new("/nonexistent/events.tsv")).is_empty());
     }
 }

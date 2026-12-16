@@ -50,12 +50,12 @@ pub fn pages(paths: &Paths, ont: &Ontology) -> Pull {
             };
         } else if ntype == "attempt" {
             node.state = kg::clean(&fm.text("rejection"));
-        } else if ntype == "task" {
-            if let Some(nominated) = nomination(&fm) {
-                node.state = nominated.why.clone();
-                if nominated.concepts.is_empty() || nominated.why.is_empty() {
-                    problems.push(format!("{rel_path}: exemplar needs at least one concept and a why"));
-                }
+        } else if ntype == "task"
+            && let Some(nominated) = nomination(&fm)
+        {
+            node.state = nominated.why.clone();
+            if nominated.concepts.is_empty() || nominated.why.is_empty() {
+                problems.push(format!("{rel_path}: exemplar needs at least one concept and a why"));
             }
         }
         node.path = rel_path.clone();

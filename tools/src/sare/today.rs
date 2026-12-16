@@ -99,7 +99,7 @@ pub fn collect(paths: &Paths) -> Value {
                     proposals_truncated = true;
                     break;
                 }
-                proposals.push(json!({"file": paths.rel(file), "text": line}));
+                proposals.push(json!({"file": paths.rel(file), "text": crate::watch::proposals::visible(line)}));
             }
         }
         if value["truncated"] == true {

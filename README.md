@@ -13,7 +13,7 @@ This repo is the engine only. Your wiki is a separate git repo, created from
 ```
 tools/       one Rust crate, three binaries
                sare    pipeline: extract (pages, git, github, github-issues, linear) · fuse · serve · retype · viz
-               zaindu  watcher: PR and Linear issue transitions → ledger + inbox proposals
+               zaindu  watcher: PR and issue transitions → SQLite history + inbox proposals
                ikusi   graph viewer on 127.0.0.1:4747
 begira/      standalone terminal PR reader with optional automatic Rex splits
 template/    the wiki skeleton: CLAUDE.md, ontology, coding-memory examples, scripts/,
@@ -91,6 +91,23 @@ The template `CLAUDE.md` points every session at the right page: Rust edits →
 the style guide, API/state design → the pattern guides, new apps → stack defaults,
 and code review → `/quality-gate`. On upgrade, `install.sh` adds any
 library page the wiki is missing and never overwrites one you already have.
+
+## Event history
+
+Each wiki has a private `graph/events.sqlite3`. The first complete poll seeds
+each source silently. Old monthly ledgers, archived rows and JSON checkpoints
+stay untouched and are excluded from queries. SQLite is bundled with the tools.
+
+```bash
+zaindu events --kind merged --limit 20
+zaindu events --subject 'gh:acme/app#42' --since 2026-12-01
+zaindu status
+zaindu proposals
+```
+
+Git tracks editable proposals. Back up the database separately to retain
+event history across machines. See [watcher storage and recovery](skills/graph/references/zaindu.md)
+for queries, output retries and backup instructions.
 
 ## Linear (opt-in)
 

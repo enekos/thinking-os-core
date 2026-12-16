@@ -126,12 +126,11 @@ impl Issue {
 /// PR that was merely out of sight would otherwise arrive as a fresh event.
 pub const WINDOW: u32 = 2;
 
-/// Where the poller keeps its last snapshot, relative to the wiki root.
-pub const STATE_FILE: &str = "scripts/.gh-watch-state.json";
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Snapshot {
     pub taken_at: String,
+    /// A complete empty PR pull is a valid baseline.
+    pub prs_at: String,
     pub login: String,
     /// Which [`WINDOW`] this snapshot was read through. Absent in older state.
     #[serde(default)]

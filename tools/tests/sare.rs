@@ -757,10 +757,10 @@ fn a_reader_never_sees_a_half_written_file() {
     let reader = std::thread::spawn(move || {
         let mut torn = 0;
         while !flag.load(std::sync::atomic::Ordering::Relaxed) {
-            if let Ok(text) = fs::read_to_string(&watched) {
-                if serde_json::from_str::<serde_json::Value>(&text).is_err() {
-                    torn += 1;
-                }
+            if let Ok(text) = fs::read_to_string(&watched)
+                && serde_json::from_str::<serde_json::Value>(&text).is_err()
+            {
+                torn += 1;
             }
         }
         torn

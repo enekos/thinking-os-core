@@ -272,9 +272,22 @@ step "wiki → $WIKI"
 if [ -f "$WIKI/graph/ontology.yaml" ]; then
   note "existing wiki: pages untouched"
   mkdir -p "$WIKI/scripts"
-  cp "$CORE/template/scripts/"*.sh "$WIKI/scripts/"
-  chmod +x "$WIKI/scripts/"*.sh
-  note "scripts/ refreshed from the core"
+  # Preserve local hooks around the timer command when upgrading a wiki.
+  timer_script="$WIKI/scripts/zaindu-poll.sh"
+  if [ -f "$timer_script" ]; then
+    sed 's/OUT=$(zaindu poll --root /OUT=$(zaindu poll --summary --root /' \
+      "$timer_script" > "$timer_script.tmp.$$"
+    mv "$timer_script.tmp.$$" "$timer_script"
+    grep -q 'zaindu poll --summary' "$timer_script" || note "custom timer: use zaindu poll --summary to keep event text out of logs"
+  else
+    cp "$CORE/template/scripts/zaindu-poll.sh" "$timer_script"
+  fi
+  cp "$CORE/template/scripts/autocommit.sh" "$WIKI/scripts/"
+  chmod +x "$timer_script" "$WIKI/scripts/autocommit.sh"
+  # Existing wikis own their ignore files. Add only missing entries, before polling.
+  for pattern in '/graph/events.sqlite3' '/graph/events.sqlite3-*' '/graph/events.sqlite3.lock'; do
+    grep -Fqx "$pattern" "$WIKI/.gitignore" 2>/dev/null || printf '\n%s\n' "$pattern" >> "$WIKI/.gitignore"
+  done
   [ -e "$WIKI/Makefile" ] || cp "$CORE/template/Makefile" "$WIKI/Makefile"
   added=0
   for page in "$CORE"/template/{concepts,sources}/*.md "$CORE"/template/{tasks,attempts,tests}/_example.md \
@@ -336,11 +349,7 @@ fi
 
 step "first run"
 export THINKING_OS_ROOT="$WIKI"
-if [ -f "$WIKI/scripts/.gh-watch-state.json" ]; then
-  zaindu poll --root "$WIKI" | tail -1 || note "zaindu poll failed — see above"
-else
-  zaindu poll --root "$WIKI" --seed | tail -1 || note "zaindu seed failed — see above"
-fi
+zaindu poll --root "$WIKI" --summary || note "zaindu poll failed — see above"
 sare build >/dev/null 2>&1 || sare build pages >/dev/null
 note "$(sare fuse --root "$WIKI" 2>/dev/null | head -1)"
 sare serve --root "$WIKI" >/dev/null

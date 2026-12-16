@@ -3,7 +3,7 @@
 //! owns the credentials (`$LINEAR_API_KEY` or `linear auth login`).
 
 use crate::kg::run_capture;
-use crate::watch::events::{Event, Kind};
+use crate::watch::events::{Event, Evidence, IssueLink, Kind, Source};
 use crate::watch::model::{Issue, Pr, Snapshot};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -198,7 +198,9 @@ fn event(ts: &str, kind: Kind, issue: &Issue, detail: String) -> Event {
         ts: ts.to_string(),
         kind,
         subject: issue.id.clone(),
-        repo: issue.project.clone(),
+        source: Source::LinearIssue,
+        scope: issue.project.clone(),
+        issues: Vec::new(),
         title: issue.title.chars().take(TITLE_WIDTH).collect(),
         url: issue.url.clone(),
         detail,
@@ -292,42 +294,40 @@ pub fn tickets_in(text: &str, from_branch: bool) -> Vec<String> {
 /// The tickets a PR implements: the ones Linear itself attached the PR to,
 /// then ids read from the title and branch — but only for a team this
 /// workspace is known to have, so `UTF-8` never becomes a ticket.
-pub fn tickets_for(pr: &Pr, snap: &Snapshot, teams: &[String]) -> Vec<String> {
-    let mut found: BTreeSet<String> = snap
+pub fn tickets_for(pr: &Pr, snap: &Snapshot, teams: &[String]) -> BTreeMap<String, Evidence> {
+    let mut found: BTreeMap<String, Evidence> = snap
         .issues
         .values()
         .filter(|i| i.prs.contains(&pr.id))
-        .map(|i| i.id.clone())
+        .map(|i| (i.id.clone(), Evidence::LinearAttachment))
         .collect();
     let known_team = |ticket: &str| {
         let team = ticket.split('-').next().unwrap_or("");
         teams.iter().any(|t| t.eq_ignore_ascii_case(team))
             || snap.issues.keys().any(|id| id.split('-').next() == Some(team))
     };
-    for ticket in tickets_in(&pr.title, false).into_iter().chain(tickets_in(&pr.head, true)) {
-        if snap.issues.contains_key(&ticket) || known_team(&ticket) {
-            found.insert(ticket);
+    for (tickets, evidence) in [
+        (tickets_in(&pr.title, false), Evidence::Title),
+        (tickets_in(&pr.head, true), Evidence::Branch),
+    ] {
+        for ticket in tickets {
+            if snap.issues.contains_key(&ticket) || known_team(&ticket) {
+                found.entry(ticket).or_insert(evidence);
+            }
         }
     }
-    found.into_iter().collect()
+    found
 }
 
-/// A merge is the moment a ticket's state is most likely stale, so the merge
-/// event names the ticket and the state Linear has it in.
 pub fn annotate_merges(events: &mut [Event], snap: &Snapshot, teams: &[String]) {
     for e in events.iter_mut().filter(|e| e.kind == Kind::Merged) {
-        let Some(pr) = snap.prs.get(&e.subject) else {
-            continue;
-        };
-        for ticket in tickets_for(pr, snap, teams) {
-            let note = match snap.issues.get(&ticket) {
-                Some(issue) => format!("{ticket} ({})", issue.state),
-                None => ticket,
-            };
-            if !e.detail.is_empty() {
-                e.detail.push_str(" · ");
-            }
-            e.detail.push_str(&note);
+        let Some(pr) = snap.prs.get(&e.subject) else { continue };
+        for (id, evidence) in tickets_for(pr, snap, teams) {
+            e.issues.push(IssueLink {
+                state: snap.issues.get(&id).map(|issue| issue.state.clone()),
+                id,
+                evidence,
+            });
         }
     }
 }
@@ -483,20 +483,22 @@ mod tests {
         merged.head = "app-12-anchor".into();
         let snap = with_issues(snapshot(&[merged.clone()]), &[issue("APP-12", "Code Review", "started")]);
 
-        assert_eq!(tickets_for(&merged, &snap, &[]), vec!["APP-12"], "UTF is not a team here");
-        assert_eq!(tickets_for(&merged, &snap, &["utf".into()]), vec!["APP-12", "UTF-8"]);
+        assert_eq!(tickets_for(&merged, &snap, &[]), BTreeMap::from([("APP-12".into(), Evidence::Title)]), "UTF is not a team here");
+        assert_eq!(tickets_for(&merged, &snap, &["utf".into()]), BTreeMap::from([("APP-12".into(), Evidence::Title), ("UTF-8".into(), Evidence::Title)]));
 
         let mut events = vec![Event {
             ts: TS.into(),
             kind: Kind::Merged,
             subject: merged.id.clone(),
-            repo: "acme/app".into(),
+            scope: "gh:acme/app".into(),
+            source: Source::GithubPr,
+            issues: Vec::new(),
             title: merged.title.clone(),
             url: merged.url.clone(),
             detail: "merged by @mergequeue".into(),
         }];
         annotate_merges(&mut events, &snap, &[]);
-        assert_eq!(events[0].detail, "merged by @mergequeue · APP-12 (Code Review)");
+        assert_eq!(events[0].summary(), "merged by @mergequeue · APP-12 (Code Review)");
     }
 
     #[test]
@@ -505,6 +507,6 @@ mod tests {
         let mut linked = issue("APP-14", "In Progress", "started");
         linked.prs = vec![quiet.id.clone()];
         let snap = with_issues(snapshot(std::slice::from_ref(&quiet)), &[linked]);
-        assert_eq!(tickets_for(&quiet, &snap, &[]), vec!["APP-14"]);
+        assert_eq!(tickets_for(&quiet, &snap, &[]), BTreeMap::from([("APP-14".into(), Evidence::LinearAttachment)]));
     }
 }
