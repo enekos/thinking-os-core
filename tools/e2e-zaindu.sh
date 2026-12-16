@@ -84,11 +84,11 @@ is "the database has one row per transition" "$(query "$ROOT" "select count(*) f
 is "a merge is keyed by graph ID" "$(query "$ROOT" "select count(*) from events where subject_id='gh:join-com/data#7276' and kind='pr.merged'")" "1"
 is "a recovery stays in SQLite" "$(query "$ROOT" "select count(*) from events where kind='pr.checks_green'")" "1"
 
-INBOX=$(cat "$ROOT/inbox/events/$(date -u +%F).md")
-is "each actionable event becomes one unchecked box" \
-   "$(printf '%s\n' "$INBOX" | grep -c '^- \[ \] ')" "6"
-is "timeline entries stay out of Markdown" \
-   "$(printf '%s\n' "$INBOX" | grep -c '^- [0-9]')" "0"
+INBOX=$("$BIN" proposals --root "$ROOT")
+is "each actionable event becomes one open proposal" \
+   "$(query "$ROOT" 'select count(*) from proposals where done=0 and archived=0')" "6"
+is "the watcher creates no inbox files" "$(test -e "$ROOT/inbox" && echo present || echo absent)" "absent"
+hasnt "recoveries stay out of the inbox" "$INBOX" "checks recovered"
 has "a merge proposes the wiki bookkeeping" "$INBOX" "tick Next up, add a Recent log bullet"
 has "the repo is resolved to its project page" "$INBOX" "[[alpha-app]]"
 has "  and a monorepo's other claimants are counted, not listed" "$INBOX" "+2 more"
@@ -148,13 +148,12 @@ OUT=$(fixture_poll "$LIN" "$FIX/linear-0-github-only.json")
 is "a poll that could not read Linear keeps the last issues" "$(printf '%s' "$OUT" | field issues)" "4"
 is "  and invents no events" "$(printf '%s' "$OUT" | kinds)" ""
 
-LIN_INBOX=$(cat "$LIN/inbox/events/$(date -u +%F).md")
+LIN_INBOX=$("$BIN" proposals --root "$LIN")
 has "an issue event is filed under the page that tracks its project" "$LIN_INBOX" "assigned APP-15 · [[importer]]"
 has "  and says what the ticket is" "$LIN_INBOX" "new ticket (Todo · high): Importer retries forever on a 429"
 has "a merge asks for its ticket to be checked" "$LIN_INBOX" "check APP-12 (Code Review)"
 has "a comment names who is waiting" "$LIN_INBOX" "@colleague commented"
-is "plain state moves stay out of Markdown" \
-   "$(printf '%s\n' "$LIN_INBOX" | grep -c '^- [0-9].* moved APP-12')" "0"
+hasnt "plain state moves stay out of the inbox" "$LIN_INBOX" "moved APP-12"
 is "a merge links its Linear issue" "$(query "$LIN" "select state from event_issues where issue_id='APP-12'")" "Code Review"
 is "a Linear move is queryable" "$(query "$LIN" "select count(*) from events where source='linear_issue' and kind='issue.state_changed'")" "1"
 is "events filters by an issue kind" "$("$BIN" events --root "$LIN" --kind done | wc -l | tr -d ' ')" "1"
@@ -197,7 +196,7 @@ PY
   if [ "${COUNT:-0}" -gt 0 ]; then ok "rewinding real state replays $COUNT real transitions"; else bad "rewinding real state replays transitions" "0 events"; fi
   KINDS=$(printf '%s' "$OUT" | kinds)
   has "  including a real merge" "$KINDS" "pr.merged"
-  LIVE_INBOX=$(cat "$LIVE/inbox/events/$(date -u +%F).md" 2>/dev/null)
+  LIVE_INBOX=$("$BIN" proposals --root "$LIVE")
   has "  written as proposals" "$LIVE_INBOX" "- [ ] "
   "$SARE" fuse --root "$LIVE" > "$LIVE/fuse.log" 2>&1
   is "  and fused into a real graph" "$?" "0"

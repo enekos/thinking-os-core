@@ -1,7 +1,7 @@
 #!/bin/bash
 # zaindu commits GitHub and Linear transitions to graph/events.sqlite3.
-# The timer logs counts and warnings. Actionable proposals go to inbox/events/.
-# scripts/autocommit.sh commits proposals and generated views hourly.
+# The same transaction saves actionable proposals. Log only counts and warnings.
+# scripts/autocommit.sh commits generated views and the index hourly.
 #
 # Scheduled by install.sh: a systemd user timer on Linux, launchd on macOS,
 # every 5 minutes.

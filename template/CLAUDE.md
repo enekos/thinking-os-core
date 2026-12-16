@@ -19,12 +19,11 @@ belongs in a skill reference.
 ```
 CLAUDE.md  README.md  Makefile  os.yaml (me.github, github_issues, linear)  log.md (append-only)  index.md (GENERATED)
 graph/      ontology.yaml · claims.sqlite3 (authored relationships, tracked)
-            graph.sqlite3 (local graph + source snapshots) · events.sqlite3 (local history)
+            graph.sqlite3 (local graph + source snapshots) · events.sqlite3 (local history and inbox)
             views/ (GENERATED)
 projects/ tasks/ attempts/ tests/       project + coding-memory node bodies
 concepts/ decisions/ people/            curated knowledge node bodies
 briefings/  past /today output       sources/  IMMUTABLE ingested material
-inbox/      capture; inbox/events/ = zaindu proposals
 scripts/    zaindu-poll.sh (timer, every 5 min), autocommit.sh (hourly)
 ```
 
@@ -124,5 +123,6 @@ Cite evidence with `sare edge add my-app EVIDENCED_BY source-slug`.
 - **Don't invent state.** Unknown → `status: unknown`.
 - **Respect dormant.** `projects/dormant.md` is the catch-all; promote on real activity.
 - **Fan out only where work splits** into pieces that never read each other's results.
-- **Commit small.** Commit pages after each ingest. Inbox proposals and generated files
-  commit themselves hourly (`scripts/autocommit.sh`, run by the zaindu timer).
+- **Commit small.** Commit pages after each ingest. The timer commits generated reports
+  and the index hourly. Keep the inbox local. Use `zaindu proposals` to read it,
+  `zaindu proposals --add TEXT` to capture and `zaindu proposals --done ID` to finish.

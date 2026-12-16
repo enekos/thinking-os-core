@@ -10,7 +10,7 @@ The discipline's pipeline, mapped onto the code that runs it. Model the domain
 | 3 ontology | `graph/ontology.yaml` | node types + relations, domain and range |
 | 4 entities | `sare extract pages/git/github/linear` | nodes, one extractor per owner |
 | 5 relations | same pass | edges, constrained to the ontology's list |
-| 6 events | `zaindu` → `graph/events.sqlite3` | GitHub and Linear transitions with indexed history |
+| 6 events | `zaindu` → `graph/events.sqlite3` | GitHub and Linear transitions, indexed history and local proposals |
 | 7 quality gate | `sare fuse` | domain/range, cardinality, danglers → `rejected` |
 | 8 fusion | `sare fuse` | alias map, conflict policy, node-attribute merge |
 | 9 serve | `sare serve` | 4 markdown views + `hop`/`why` for agents |

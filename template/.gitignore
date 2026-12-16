@@ -9,8 +9,9 @@
 graph/views/graph.html
 graph/views/graph.dot
 
-# Private event history, journals and the poll lock. Back up SQLite separately.
+# Private history and inbox, journals and the poll lock. Back up SQLite separately.
 /graph/events.sqlite3
+/inbox/
 
 # Watcher runtime files and retired local snapshot.
 scripts/*.log

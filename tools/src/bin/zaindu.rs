@@ -1,6 +1,7 @@
 use os::clock;
 use os::watch::model::Lifecycle;
-use os::watch::{events, graph, linear, model, poll, proposals, store};
+use os::watch::store::inbox::{self, Change, Window};
+use os::watch::{events, graph, linear, model, poll, store};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -10,7 +11,9 @@ zaindu — GitHub and Linear state changes as events for the thinking-os graph
   zaindu poll [--dry-run] [--seed] [--since-days N]
               [--fixture FILE] [--json | --summary] [--root DIR]
   zaindu events [--kind K] [--subject ID] [--since YYYY-MM-DD] [--limit N] [--root DIR]
-  zaindu proposals [--date YYYY-MM-DD] [--root DIR]
+  zaindu proposals [--date YYYY-MM-DD] [--all] [--root DIR]
+  zaindu proposals (--add TEXT | --edit ID --text TEXT | --done ID | --reopen ID | --archive ID) [--root DIR]
+  zaindu migrate-inbox [--remove-files] [--root DIR]
   zaindu status [--root DIR]
   zaindu --version
 ";
@@ -21,7 +24,7 @@ struct Args {
     switches: Vec<String>,
 }
 
-fn parse_args() -> Args {
+fn parse_args() -> Result<Args, String> {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let mut args = Args {
         command: raw.first().cloned().unwrap_or_default(),
@@ -34,21 +37,39 @@ fn parse_args() -> Args {
         if let Some(name) = token.strip_prefix("--") {
             let takes_value = matches!(
                 name,
-                "root" | "subject" | "fixture" | "since-days" | "kind" | "since" | "limit" | "date"
+                "root"
+                    | "subject"
+                    | "fixture"
+                    | "since-days"
+                    | "kind"
+                    | "since"
+                    | "limit"
+                    | "date"
+                    | "add"
+                    | "edit"
+                    | "text"
+                    | "done"
+                    | "reopen"
+                    | "archive"
             );
             if takes_value {
-                args.flags.insert(
-                    name.to_string(),
-                    raw.get(i + 1).cloned().unwrap_or_default(),
-                );
+                let value = raw
+                    .get(i + 1)
+                    .filter(|s| !s.is_empty() && !s.starts_with("--"))
+                    .ok_or_else(|| format!("--{name} requires a value"))?;
+                if args.flags.insert(name.to_string(), value.clone()).is_some() {
+                    return Err(format!("duplicate --{name}"));
+                }
                 i += 2;
                 continue;
             }
             args.switches.push(name.to_string());
+        } else {
+            return Err(format!("unexpected argument: {token}"));
         }
         i += 1;
     }
-    args
+    Ok(args)
 }
 
 impl Args {
@@ -239,19 +260,72 @@ fn show_events(args: &Args) -> Result<i32, String> {
     Ok(0)
 }
 
-fn show_proposals(args: &Args) -> Result<i32, String> {
+fn proposals(args: &Args) -> Result<i32, String> {
     let root = resolve_root(args.get("root"));
-    let date = args
-        .get("date")
-        .map(str::to_string)
-        .unwrap_or_else(clock::today);
-    let items = proposals::open_items(&root, &date);
+    let flags: Vec<_> = args
+        .flags
+        .keys()
+        .map(String::as_str)
+        .filter(|k| *k != "root")
+        .collect();
+    if args.switches.iter().any(|s| s != "all") {
+        return Err("unknown proposals option".into());
+    }
+    if !matches!(flags.as_slice(), [] | ["date"]) {
+        if args.on("all") {
+            return Err("--all is only for listing proposals".into());
+        }
+        let value = |name| args.get(name).unwrap_or_default();
+        let id = |name| {
+            value(name)
+                .parse::<i64>()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| format!("--{name} requires a positive proposal ID"))
+        };
+        let change = match flags.as_slice() {
+            ["add"] => Change::Add(value("add")),
+            ["edit", "text"] => Change::Edit(id("edit")?, value("text")),
+            ["done"] => Change::Done(id("done")?),
+            ["reopen"] => Change::Reopen(id("reopen")?),
+            ["archive"] => Change::Archive(id("archive")?),
+            _ => return Err(format!("expected one proposal action\n{USAGE}")),
+        };
+        let id = inbox::change(&root, change).map_err(|e| e.to_string())?;
+        println!("proposal {id}");
+        return Ok(0);
+    }
+    let today = clock::today();
+    let date = args.get("date").unwrap_or(&today);
+    if !clock::parse_date(date).is_some_and(|days| clock::date_at(days * 86400) == date) {
+        return Err("expected --date YYYY-MM-DD".into());
+    }
+    let all = args.on("all");
+    let items = inbox::list(&root, Window::Day { date, all })
+        .map_err(|e| format!("{}: {e}", store::DATABASE))?;
     if items.is_empty() {
-        println!("no open proposals for {date}");
+        let which = if all { "" } else { "open " };
+        println!("no {which}proposals for {date}");
     }
-    for line in items {
-        println!("{line}");
+    for item in items {
+        let archived = if item.archived { " (archived)" } else { "" };
+        println!("{}  {}{archived}", item.id, item.text);
     }
+    Ok(0)
+}
+
+fn migrate_inbox(args: &Args) -> Result<i32, String> {
+    if args.flags.keys().any(|s| s != "root") || args.switches.iter().any(|s| s != "remove-files") {
+        return Err("expected migrate-inbox [--remove-files] [--root DIR]".into());
+    }
+    let root = resolve_root(args.get("root"));
+    let remove = args.on("remove-files");
+    let count = inbox::migrate(&root, remove).map_err(|e| e.to_string())?;
+    let action = if remove { "removed" } else { "kept" };
+    println!(
+        "verified {count} inbox files in {}, {action} originals",
+        store::DATABASE
+    );
     Ok(0)
 }
 
@@ -314,11 +388,11 @@ fn main() {
         eprintln!("zaindu: --state was removed. Use --root to select the wiki database.");
         std::process::exit(1);
     }
-    let args = parse_args();
-    let result = match args.command.as_str() {
+    let result = parse_args().and_then(|args| match args.command.as_str() {
         "poll" => poll(&args),
         "events" => show_events(&args),
-        "proposals" => show_proposals(&args),
+        "proposals" => proposals(&args),
+        "migrate-inbox" => migrate_inbox(&args),
         "status" => show_status(&args),
         "--version" | "-V" => {
             println!("zaindu {}", env!("CARGO_PKG_VERSION"));
@@ -329,7 +403,7 @@ fn main() {
             Ok(0)
         }
         other => Err(format!("unknown command {other}\n\n{USAGE}")),
-    };
+    });
     match result {
         Ok(code) => std::process::exit(code),
         Err(message) => {

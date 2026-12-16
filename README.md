@@ -113,8 +113,8 @@ For upgrades, back up the wiki and stop old writers. The installer runs
 commits declarations to SQLite, then removes only relationship fields from
 page headers. Rerunning the migration is safe. For a manual upgrade run
 `sare migrate` and `sare build pages`. Verify counts, then retire the legacy
-TSVs and raw files. Historical watcher files require a separate import.
-Neither builds nor queries fall back to text files.
+TSVs and raw files. For the [inbox migration](#event-history-and-inbox), run
+`zaindu migrate-inbox`. Builds and queries use only SQLite for these records.
 
 ```sh
 sare edge add example-project DEPENDS_ON my-lib
@@ -128,22 +128,29 @@ sare build pages
 See the [graph workflow](skills/graph/SKILL.md) for reference fields and
 [code memory](skills/graph/references/code-memory.md) for exact-commit links.
 
-## Event history
+## Event history and inbox
 
-Each wiki has a private `graph/events.sqlite3`. The first complete poll seeds
-each source silently. Old monthly ledgers, archived rows and JSON checkpoints
-stay untouched and are excluded from queries. SQLite is bundled with the tools.
+Each wiki has a private `graph/events.sqlite3`. Zaindu saves the checkpoint,
+events and actionable proposals in one transaction. The first complete poll
+seeds each source silently. The CLI and `sare today` read the same inbox.
+SQLite is bundled with the tools.
 
 ```bash
 zaindu events --kind merged --limit 20
 zaindu events --subject 'gh:acme/app#42' --since 2026-12-01
 zaindu status
-zaindu proposals
+zaindu proposals                         # open items for today (UTC)
+zaindu proposals --date 2026-12-01 --all # include completed and archived items
+zaindu proposals --add "Check the build"
+zaindu proposals --done 42               # use the ID shown in the list
+zaindu proposals --reopen 42
 ```
 
-Git tracks editable proposals. Back up the database separately to retain
-event history across machines. See [watcher storage and recovery](skills/graph/references/zaindu.md)
-for queries, output retries and backup instructions.
+The installer imports old inbox files and leaves them in place. For a manual
+upgrade, stop old writers and run `zaindu migrate-inbox`. Verify the items and
+[back up the database](skills/graph/references/zaindu.md) before running
+`zaindu migrate-inbox --remove-files`. Review and commit any tracked deletions
+in your wiki. Git no longer records new proposals or captures.
 
 ## Linear (opt-in)
 

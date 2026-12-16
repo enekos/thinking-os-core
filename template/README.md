@@ -49,7 +49,10 @@ Every five minutes zaindu records PR and issue transitions in
 `graph/events.sqlite3`. Run `zaindu events --subject 'gh:acme/app#42'`
 for one timeline. Back up this database separately from Git.
 
-Actionable changes arrive as editable proposals in `inbox/events/`
-(`zaindu proposals`). Nothing edits a page on its own.
+Run `zaindu proposals` for today's open items in the same database. Use
+`zaindu proposals --add "Call the team"` for a capture, `--done ID` to finish
+an item and `--reopen ID` to bring it back. Use `--date YYYY-MM-DD --all`
+to include completed and archived items for a UTC date. These changes stay
+local and leave pages and remote issues alone.
 
 Engine, install and upgrades: the **thinking-os-core** repo (`/setup`).

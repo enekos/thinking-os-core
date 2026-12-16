@@ -76,4 +76,4 @@ Touched: <pages>. Logged."
 - Ephemeral chat with no lasting signal.
 - Duplicates — find and update the existing page instead.
 
-If it doesn't belong, say so and offer `inbox/` for capture without promotion.
+If it doesn't belong, say so and offer a private capture with `zaindu proposals --add "short note"`.
