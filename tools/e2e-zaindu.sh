@@ -1,6 +1,6 @@
 #!/bin/bash
 set -uo pipefail
-export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin:$PATH"
+export PATH="$PATH:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin"
 
 WIKI="$(dirname "$(dirname "$(realpath "$0")")")"
 CRATE="$WIKI/tools"
@@ -31,7 +31,7 @@ seed_root() {
 
 poll() {
   local root="$1"; shift
-  "$BIN" poll --root "$root" --state "$root/state.json" --json "$@"
+  "$BIN" poll --root "$root" --json "$@"
 }
 
 # fixtures are frozen in time: widen the merged/closed window so they never age out
@@ -53,7 +53,9 @@ cargo test --manifest-path "$CRATE/Cargo.toml" 2>&1 | tail -3
 
 echo
 echo "e2e / offline — fixtures through the whole chain"
-ROOT="/tmp/zaindu-e2e-offline"
+TEMP_ROOT=$(mktemp -d)
+trap 'rm -rf "$TEMP_ROOT"' EXIT
+ROOT="$TEMP_ROOT/offline"
 seed_root "$ROOT"
 
 OUT=$(fixture_poll "$ROOT" "$FIX/1-before.json")
@@ -71,18 +73,24 @@ is "the same state again is silent" "$(printf '%s' "$OUT" | kinds)" ""
 OUT=$(fixture_poll "$ROOT" "$FIX/3-recovered.json")
 is "a recovery fires once" "$(printf '%s' "$OUT" | kinds)" "pr.checks_green"
 
-LEDGER_FILE="$ROOT/graph/events/$(date -u +%Y-%m).tsv"
-LEDGER=$(cat "$LEDGER_FILE")
-is "the ledger has a header and one row per event" "$(printf '%s\n' "$LEDGER" | wc -l | tr -d ' ')" "8"
-has "the ledger is grep-able by node id" "$LEDGER" "gh:join-com/data#7276"
-is "every ledger row has 7 columns" \
-   "$(awk -F'\t' 'NF!=7{n++} END{print n+0}' "$LEDGER_FILE")" "0"
+query() {
+  python3 - "$1/graph/events.sqlite3" "$2" <<'PYSQL'
+import sqlite3, sys
+from pathlib import Path
+db = sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True)
+print(db.execute(sys.argv[2]).fetchone()[0])
+PYSQL
+}
 
-INBOX=$(cat "$ROOT/inbox/events/$(date +%F).md")
+is "the database has one row per transition" "$(query "$ROOT" "select count(*) from events")" "7"
+is "a merge is keyed by graph ID" "$(query "$ROOT" "select count(*) from events where subject_id='gh:join-com/data#7276' and kind='pr.merged'")" "1"
+is "a recovery stays in SQLite" "$(query "$ROOT" "select count(*) from events where kind='pr.checks_green'")" "1"
+
+INBOX=$(cat "$ROOT/inbox/events/$(date -u +%F).md")
 is "each actionable event becomes one unchecked box" \
    "$(printf '%s\n' "$INBOX" | grep -c '^- \[ \] ')" "6"
-is "a recovery is a timeline line, not a task" \
-   "$(printf '%s\n' "$INBOX" | grep -c '^- [0-9]')" "1"
+is "timeline entries stay out of Markdown" \
+   "$(printf '%s\n' "$INBOX" | grep -c '^- [0-9]')" "0"
 has "a merge proposes the wiki bookkeeping" "$INBOX" "tick Next up, add a Recent log bullet"
 has "the repo is resolved to its project page" "$INBOX" "[[alpha-app]]"
 has "  and a monorepo's other claimants are counted, not listed" "$INBOX" "+2 more"
@@ -109,11 +117,11 @@ echo "e2e / offline — the read commands"
 has "events replays the ledger" "$("$BIN" events --root "$ROOT")" "pr.merged"
 is "events filters by kind" "$("$BIN" events --root "$ROOT" --kind merged | wc -l | tr -d ' ')" "1"
 has "proposals prints today's open boxes" "$("$BIN" proposals --root "$ROOT")" "- [ ]"
-has "status reads the snapshot back" "$("$BIN" status --root "$ROOT" --state "$ROOT/state.json")" "join-com/data#7280"
+has "status reads the snapshot back" "$("$BIN" status --root "$ROOT")" "join-com/data#7280"
 
 echo
 echo "e2e / offline — Linear as a second source"
-LIN="/tmp/zaindu-e2e-linear"
+LIN="$TEMP_ROOT/linear"
 seed_root "$LIN"
 printf 'importer\tproject\timporter\n' >> "$LIN/graph/nodes.tsv"
 printf 'importer\tTRACKS\tlin:project:76ed37275476\n' >> "$LIN/graph/edges.tsv"
@@ -141,24 +149,24 @@ OUT=$(fixture_poll "$LIN" "$FIX/linear-0-github-only.json")
 is "a poll that could not read Linear keeps the last issues" "$(printf '%s' "$OUT" | field issues)" "4"
 is "  and invents no events" "$(printf '%s' "$OUT" | kinds)" ""
 
-LIN_INBOX=$(cat "$LIN/inbox/events/$(date +%F).md")
+LIN_INBOX=$(cat "$LIN/inbox/events/$(date -u +%F).md")
 has "an issue event is filed under the page that tracks its project" "$LIN_INBOX" "assigned APP-15 · [[importer]]"
 has "  and says what the ticket is" "$LIN_INBOX" "new ticket (Todo · high): Importer retries forever on a 429"
 has "a merge asks for its ticket to be checked" "$LIN_INBOX" "check APP-12 (Code Review)"
 has "a comment names who is waiting" "$LIN_INBOX" "@colleague commented"
-is "a plain state move is a timeline line, not a task" \
-   "$(printf '%s\n' "$LIN_INBOX" | grep -c '^- [0-9].* moved APP-12')" "1"
-is "every Linear ledger row has 7 columns" \
-   "$(awk -F'\t' 'NF!=7{n++} END{print n+0}' "$LIN/graph/events/$(date -u +%Y-%m).tsv")" "0"
+is "plain state moves stay out of Markdown" \
+   "$(printf '%s\n' "$LIN_INBOX" | grep -c '^- [0-9].* moved APP-12')" "0"
+is "a merge links its Linear issue" "$(query "$LIN" "select state from event_issues where issue_id='APP-12'")" "Code Review"
+is "a Linear move is queryable" "$(query "$LIN" "select count(*) from events where source='linear_issue' and kind='issue.state_changed'")" "1"
 is "events filters by an issue kind" "$("$BIN" events --root "$LIN" --kind done | wc -l | tr -d ' ')" "1"
-has "status lists the open issues" "$("$BIN" status --root "$LIN" --state "$LIN/state.json")" "APP-15"
+has "status lists the open issues" "$("$BIN" status --root "$LIN")" "APP-15"
 
 if [ "${ZAINDU_E2E_OFFLINE:-0}" = "1" ]; then
   echo; echo "live leg skipped (ZAINDU_E2E_OFFLINE=1)"
 else
   echo
   echo "e2e / live — real GitHub, real state"
-  LIVE="/tmp/zaindu-e2e-live"
+  LIVE="$TEMP_ROOT/live"
   seed_root "$LIVE"
 
   OUT=$(poll "$LIVE")
@@ -171,10 +179,10 @@ else
   OUT=$(poll "$LIVE")
   is "an immediate second live poll is silent" "$(printf '%s' "$OUT" | kinds)" ""
 
-  python3 - "$LIVE/state.json" <<'PY'
-import json, sys
-p = sys.argv[1]
-s = json.load(open(p))
+  python3 - "$LIVE/graph/events.sqlite3" <<'PY'
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+s = json.loads(db.execute("select snapshot_json from watch_state").fetchone()[0])
 for pr in s["prs"].values():
     pr["lifecycle"] = "open"
     pr["review"] = "none"
@@ -182,14 +190,15 @@ for pr in s["prs"].values():
     pr["checks"] = "green"
     pr["failing"] = []
     pr["review_requested_of_me"] = False
-json.dump(s, open(p, "w"))
+with db:
+    db.execute("update watch_state set snapshot_json=?", (json.dumps(s),))
 PY
   OUT=$(poll "$LIVE")
   COUNT=$(printf '%s' "$OUT" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["events"]))')
   if [ "${COUNT:-0}" -gt 0 ]; then ok "rewinding real state replays $COUNT real transitions"; else bad "rewinding real state replays transitions" "0 events"; fi
   KINDS=$(printf '%s' "$OUT" | kinds)
   has "  including a real merge" "$KINDS" "pr.merged"
-  LIVE_INBOX=$(cat "$LIVE/inbox/events/$(date +%F).md" 2>/dev/null)
+  LIVE_INBOX=$(cat "$LIVE/inbox/events/$(date -u +%F).md" 2>/dev/null)
   has "  written as proposals" "$LIVE_INBOX" "- [ ] "
   "$SARE" fuse --root "$LIVE" > "$LIVE/fuse.log" 2>&1
   is "  and fused into a real graph" "$?" "0"

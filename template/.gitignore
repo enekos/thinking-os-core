@@ -10,8 +10,12 @@ graph/edges.tsv
 graph/views/graph.html
 graph/views/graph.dot
 
-# zaindu + autocommit runtime state (graph/events/ IS tracked — the event
-# history is the point, and a TSV diff is how you review what fired)
+# Private event history, journals and the poll lock. Back up SQLite separately.
+/graph/events.sqlite3
+/graph/events.sqlite3-*
+/graph/events.sqlite3.lock
+
+# Watcher runtime files and retired local snapshot.
 scripts/*.log
 scripts/.gh-watch-state.json
 scripts/.autocommit-stamp

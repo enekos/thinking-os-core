@@ -1,10 +1,7 @@
 #!/bin/bash
-# Event watcher. Polls three GitHub searches (my open PRs, my merged PRs, PRs
-# waiting on my review), assigned GitHub Issues and optional Linear issues;
-# diffs them against scripts/.gh-watch-state.json and writes any transition to
-# graph/events/YYYY-MM.tsv + inbox/events/YYYY-MM-DD.md.
-# Read-only against both; writes nothing outside this wiki. No notifications.
-# Then scripts/autocommit.sh commits ledgers + generated files, hourly.
+# zaindu commits GitHub and Linear transitions to graph/events.sqlite3.
+# The timer logs counts and warnings. Actionable proposals go to inbox/events/.
+# scripts/autocommit.sh commits proposals and generated views hourly.
 #
 # Scheduled by install.sh: a systemd user timer on Linux, launchd on macOS,
 # every 5 minutes.
@@ -24,7 +21,7 @@ fi
 export WIKI="${THINKING_OS_ROOT:-$(dirname "$(dirname "$(realpath "$0")")")}"
 LOG="$WIKI/scripts/zaindu-poll.log"
 
-OUT=$(zaindu poll --root "$WIKI" 2>&1)
+OUT=$(zaindu poll --summary --root "$WIKI" 2>&1)
 STATUS=$?
 printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(printf '%s' "$OUT" | tr '\n' ' ')" >> "$LOG"
 tail -n 500 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"

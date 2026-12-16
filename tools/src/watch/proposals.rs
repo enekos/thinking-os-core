@@ -2,31 +2,36 @@ use crate::clock;
 use crate::watch::events::{Event, Kind};
 use crate::watch::graph::Index;
 use std::fs;
-use std::io::Write;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 fn action(e: &Event) -> String {
     match e.kind {
         Kind::Merged => {
-            // Anything after "merged by @x" is a ticket the watcher tied to
-            // this PR, with the state Linear still has it in.
-            let tickets: Vec<&str> = e
-                .detail
-                .split(" · ")
-                .filter(|part| !part.is_empty() && !part.starts_with("merged by"))
-                .collect();
+            let tickets: Vec<String> = e.issues.iter().map(ToString::to_string).collect();
             if tickets.is_empty() {
                 "tick Next up, add a Recent log bullet".into()
             } else {
-                format!("tick Next up, add a Recent log bullet, check {}", tickets.join(", "))
+                format!(
+                    "tick Next up, add a Recent log bullet, check {}",
+                    tickets.join(", ")
+                )
             }
         }
         Kind::Approved => {
-            let who = if e.detail.is_empty() { String::new() } else { format!(" by {}", e.detail) };
+            let who = if e.detail.is_empty() {
+                String::new()
+            } else {
+                format!(" by {}", e.detail)
+            };
             format!("approved{who} — ready to merge")
         }
         Kind::ChangesRequested => {
-            let who = if e.detail.is_empty() { String::new() } else { format!(" from {}", e.detail) };
+            let who = if e.detail.is_empty() {
+                String::new()
+            } else {
+                format!(" from {}", e.detail)
+            };
             format!("address the review{who}")
         }
         Kind::ChecksRed => {
@@ -41,7 +46,10 @@ fn action(e: &Event) -> String {
         Kind::ReviewRequested => format!("you are blocking {}", e.detail),
         Kind::IssueAssigned => format!("new ticket ({}): {}", e.detail, e.title),
         Kind::IssueState => format!("{}: {}", e.detail, e.title),
-        Kind::IssueDone => format!("{} — close it out on the project page: {}", e.detail, e.title),
+        Kind::IssueDone => format!(
+            "{} — close it out on the project page: {}",
+            e.detail, e.title
+        ),
         Kind::IssueUnblocked => format!("{} — ready to start: {}", e.detail, e.title),
         Kind::IssuePriority => format!("now {}: {}", e.detail, e.title),
         Kind::IssueCommented => format!("{} commented — reply or act: {}", e.detail, e.title),
@@ -66,61 +74,89 @@ fn verb(kind: Kind) -> &'static str {
     }
 }
 
-pub fn render(events: &[Event], idx: &Index) -> Vec<String> {
-    let mut out = Vec::new();
-    for e in events {
-        // An issue event carries its Linear project where a PR carries its
-        // repo; a project page claims either one by id.
-        let repo_id = if e.kind.is_issue() { e.repo.clone() } else { format!("gh:{}", e.repo) };
-        let mut context: Vec<String> = Vec::new();
-        // A busy monorepo is claimed by several wiki pages; naming them all
-        // buries the event under its own links.
-        let projects = idx.projects_for(&repo_id);
-        for project in projects.iter().take(2) {
-            context.push(format!("[[{project}]]"));
-        }
-        if projects.len() > 2 {
-            context.push(format!("+{} more", projects.len() - 2));
-        }
-        let middle = if context.is_empty() {
-            String::new()
-        } else {
-            format!(" · {}", context.join(" · "))
-        };
-        let box_ = if e.kind.actionable() { "- [ ] " } else { "- " };
-        out.push(format!(
-            "{box_}{} {} {}{middle} — {}",
-            clock::clock_of(&e.ts),
-            verb(e.kind),
-            e.slug(),
-            action(e)
-        ));
+pub fn proposal(e: &Event, idx: &Index) -> Option<String> {
+    if !e.kind.actionable() {
+        return None;
     }
-    out
+    let mut context: Vec<String> = Vec::new();
+    // A busy monorepo is claimed by several wiki pages; naming them all
+    // buries the event under its own links.
+    let projects = idx.projects_for(&e.scope);
+    for project in projects.iter().take(2) {
+        context.push(format!("[[{project}]]"));
+    }
+    if projects.len() > 2 {
+        context.push(format!("+{} more", projects.len() - 2));
+    }
+    let middle = if context.is_empty() {
+        String::new()
+    } else {
+        format!(" · {}", context.join(" · "))
+    };
+    let line = format!(
+        "- [ ] {} {} {}{middle} — {}",
+        clock::clock_of(&e.ts),
+        verb(e.kind),
+        e.slug(),
+        action(e)
+    );
+    Some(line.replace(['\r', '\n', '\t'], " "))
+}
+
+/// Hide only a trailing, well-formed delivery marker from user-facing text.
+pub fn visible(line: &str) -> &str {
+    if let Some((text, suffix)) = line.rsplit_once(" <!-- zaindu:")
+        && let Some(key) = suffix.strip_suffix(" -->")
+        && key.len() == 32
+        && key.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return text;
+    }
+    line
 }
 
 pub fn path_for(root: &Path, date: &str) -> PathBuf {
     root.join("inbox/events").join(format!("{date}.md"))
 }
 
-pub fn append(root: &Path, date: &str, lines: &[String]) -> std::io::Result<PathBuf> {
+/// Append only new actions. A crash after sync but before acknowledgement
+/// leaves the marker in the inbox, even if the owner has since ticked the box.
+pub(super) fn deliver(root: &Path, date: &str, items: &[(String, String)]) -> io::Result<usize> {
+    if items.is_empty() {
+        return Ok(0);
+    }
     let path = path_for(root, date);
-    if lines.is_empty() {
-        return Ok(path);
+    fs::create_dir_all(root.join("inbox/events"))?;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(&path)?;
+    file.try_lock().map_err(io::Error::other)?;
+    let mut existing = String::new();
+    file.read_to_string(&mut existing)?;
+    let mut additions = String::new();
+    if existing.is_empty() {
+        additions.push_str(&format!("# events — {date}\n\nProposals from watched state changes, written by zaindu. Each unchecked box is work /today can rank; nothing here has been done.\n\n"));
+    } else if !existing.ends_with('\n') {
+        additions.push('\n');
     }
-    fs::create_dir_all(path.parent().unwrap())?;
-    let fresh = !path.exists();
-    let mut fh = fs::OpenOptions::new().create(true).append(true).open(&path)?;
-    if fresh {
-        writeln!(
-            fh,
-            "# events — {date}\n\nProposals from watched state changes, written by zaindu. Each unchecked box is work /today can rank; nothing here has been done.\n"
-        )?;
+    let mut added = 0;
+    for (key, body) in items {
+        let marker = format!("<!-- zaindu:{key} -->");
+        if !existing.contains(&marker) {
+            additions.push_str(&format!("{body} {marker}\n"));
+            added += 1;
+        }
     }
-    for line in lines {
-        writeln!(fh, "{line}")?;
+    if added > 0 {
+        if fs::read(&path)? != existing.as_bytes() {
+            return Err(io::Error::other("inbox changed while publishing"));
+        }
+        file.write_all(additions.as_bytes())?;
     }
-    Ok(path)
+    file.sync_all()?;
+    Ok(added)
 }
 
 pub fn open_items(root: &Path, date: &str) -> Vec<String> {
@@ -128,7 +164,7 @@ pub fn open_items(root: &Path, date: &str) -> Vec<String> {
         .map(|t| {
             t.lines()
                 .filter(|l| l.starts_with("- [ ] "))
-                .map(str::to_string)
+                .map(|line| visible(line).to_string())
                 .collect()
         })
         .unwrap_or_default()
@@ -139,16 +175,18 @@ mod tests {
     use super::*;
     use crate::watch::events::{Kind, diff};
     use crate::watch::fixtures::{issue, pr, snapshot, with_issues};
-    use crate::watch::linear;
     use crate::watch::graph::Index;
+    use crate::watch::linear;
     use crate::watch::model::{Checks, Lifecycle, Review};
+
+    fn render(events: &[Event], idx: &Index) -> Vec<String> {
+        events.iter().filter_map(|e| proposal(e, idx)).collect()
+    }
 
     fn index_with_project() -> Index {
         let mut idx = Index::default();
-        idx.project_of_repo.insert(
-            "gh:join-com/data".into(),
-            vec!["meta-data-service".into()],
-        );
+        idx.project_of_repo
+            .insert("gh:join-com/data".into(), vec!["meta-data-service".into()]);
         idx
     }
 
@@ -180,28 +218,39 @@ mod tests {
             ts: "2026-09-16T10:04:00Z".into(),
             kind: Kind::Merged,
             subject: "gh:acme/app#41".into(),
-            repo: "acme/app".into(),
+            scope: "gh:acme/app".into(),
+            source: crate::watch::events::Source::GithubPr,
+            issues: vec![crate::watch::events::IssueLink {
+                id: "APP-12".into(),
+                state: Some("Code Review".into()),
+                evidence: crate::watch::events::Evidence::Title,
+            }],
             title: "fix: APP-12 anchor".into(),
             url: String::new(),
-            detail: "merged by @mergequeue · APP-12 (Code Review)".into(),
+            detail: "merged by @mergequeue".into(),
         };
         let lines = render(std::slice::from_ref(&e), &Index::default());
         assert_eq!(
             lines[0],
             "- [ ] 10:04Z merged acme/app#41 — tick Next up, add a Recent log bullet, check APP-12 (Code Review)"
         );
-        e.detail = "APP-12 (Done)".into();
+        e.issues[0].state = Some("Done".into());
         assert!(render(&[e], &Index::default())[0].ends_with("check APP-12 (Done)"));
     }
 
     #[test]
     fn an_issue_event_names_the_page_that_tracks_its_linear_project() {
         let mut idx = Index::default();
-        idx.project_of_repo.insert("lin:project:76ed37275476".into(), vec!["importer".into()]);
+        idx.project_of_repo
+            .insert("lin:project:76ed37275476".into(), vec!["importer".into()]);
         let mut fresh = issue("APP-12", "Todo", "unstarted");
         fresh.project = "lin:project:76ed37275476".into();
         fresh.priority = 2;
-        let events = linear::diff(&snapshot(&[]), &with_issues(snapshot(&[]), &[fresh.clone()]), "2026-09-16T10:04:00Z");
+        let events = linear::diff(
+            &snapshot(&[]),
+            &with_issues(snapshot(&[]), &[fresh.clone()]),
+            "2026-09-16T10:04:00Z",
+        );
         assert_eq!(
             render(&events, &idx)[0],
             "- [ ] 10:04Z assigned APP-12 · [[importer]] — new ticket (Todo · high): APP-12 title"
@@ -215,10 +264,7 @@ mod tests {
             &with_issues(snapshot(&[]), &[moved]),
             "2026-09-16T10:09:00Z",
         );
-        assert_eq!(
-            render(&events, &Index::default())[0],
-            "- 10:09Z moved APP-12 — Todo → In Progress: APP-12 title"
-        );
+        assert!(render(&events, &Index::default()).is_empty());
     }
 
     #[test]
@@ -230,8 +276,7 @@ mod tests {
         let events = diff(&snapshot(&[red]), &curr, &window());
         let lines = render(&events, &Index::default());
         assert_eq!(events[0].kind, Kind::ChecksGreen);
-        assert!(lines[0].starts_with("- 10:04Z green"));
-        assert!(!lines[0].contains("[ ]"));
+        assert!(lines.is_empty());
     }
 
     #[test]
@@ -256,7 +301,10 @@ mod tests {
         approved.review = Review::Approved;
         approved.review_by = vec!["reviewer".into()];
         let curr = snapshot(&[approved]);
-        let lines = render(&diff(&snapshot(&[open]), &curr, &window()), &index_with_project());
+        let lines = render(
+            &diff(&snapshot(&[open]), &curr, &window()),
+            &index_with_project(),
+        );
         assert!(lines[0].contains("approved by @reviewer — ready to merge"));
         assert!(lines[0].contains("[[meta-data-service]]"));
     }
@@ -266,11 +314,18 @@ mod tests {
         let root = std::env::temp_dir().join(format!("zaindu-inbox-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let lines = vec![
-            "- [ ] 10:04Z merged join-com/data#7276 — tick Next up".to_string(),
-            "- 10:05Z green join-com/data#7280 — checks recovered".to_string(),
+            (
+                "a".repeat(32),
+                "- [ ] 10:04Z merged acme/app#42 — tick Next up".to_string(),
+            ),
+            (
+                "b".repeat(32),
+                "- [ ] 10:04Z merged acme/app#43 — tick Next up".to_string(),
+            ),
         ];
-        append(&root, "2026-09-16", &lines).unwrap();
-        append(&root, "2026-09-16", &lines[..1]).unwrap();
+        assert_eq!(deliver(&root, "2026-09-16", &lines).unwrap(), 2);
+        assert_eq!(deliver(&root, "2026-09-16", &lines[..1]).unwrap(), 0);
+        assert_eq!(open_items(&root, "2026-09-16")[0], lines[0].1);
         let text = fs::read_to_string(path_for(&root, "2026-09-16")).unwrap();
         assert_eq!(text.matches("# events — 2026-09-16").count(), 1);
         assert_eq!(open_items(&root, "2026-09-16").len(), 2);
@@ -282,7 +337,7 @@ mod tests {
     fn nothing_to_say_writes_no_file() {
         let root = std::env::temp_dir().join(format!("zaindu-quiet-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        append(&root, "2026-09-16", &[]).unwrap();
+        deliver(&root, "2026-09-16", &[]).unwrap();
         assert!(!path_for(&root, "2026-09-16").exists());
     }
 }

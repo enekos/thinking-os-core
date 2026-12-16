@@ -39,7 +39,11 @@ approaches and why; test pages record exact commands and exit codes. Run
 `sare build local` to rebuild pages plus git history without network access.
 No diffs or agent transcripts are indexed.
 
-GitHub changes arrive every 5 minutes as proposals in `inbox/events/`
+Every five minutes zaindu records PR and issue transitions in
+`graph/events.sqlite3`. Run `zaindu events --subject 'gh:acme/app#42'`
+for one timeline. Back up this database separately from Git.
+
+Actionable changes arrive as editable proposals in `inbox/events/`
 (`zaindu proposals`). Nothing edits a page on its own.
 
 Engine, install and upgrades: the **thinking-os-core** repo (`/setup`).

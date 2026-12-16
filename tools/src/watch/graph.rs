@@ -1,4 +1,3 @@
-use crate::clock;
 use crate::watch::model::{Lifecycle, Pr, Review};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -90,7 +89,7 @@ fn edge(src: &str, rel: &str, dst: &str, since: &str, prov: &str, conf: f64, evi
     })
 }
 
-pub fn raw_payload(prs: &[Pr], login: &str) -> Value {
+fn raw_payload(prs: &[Pr], login: &str, stamp: &str) -> Value {
     let mut nodes: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
     let mut edges: Vec<Value> = Vec::new();
 
@@ -136,16 +135,16 @@ pub fn raw_payload(prs: &[Pr], login: &str) -> Value {
     }
 
     json!({
-        "extracted_at": clock::stamp(),
+        "extracted_at": stamp,
         "nodes": nodes.into_values().map(Value::Object).collect::<Vec<_>>(),
         "edges": edges,
     })
 }
 
-pub fn write_raw(root: &Path, prs: &[Pr], login: &str) -> std::io::Result<usize> {
+pub fn write_raw(root: &Path, prs: &[Pr], login: &str, stamp: &str) -> std::io::Result<usize> {
     let dir = root.join("graph/raw");
     fs::create_dir_all(&dir)?;
-    let payload = raw_payload(prs, login);
+    let payload = raw_payload(prs, login, stamp);
     let count = payload["nodes"].as_array().map(Vec::len).unwrap_or(0);
     crate::kg::write_atomic(&dir.join("watch.json"), serde_json::to_string_pretty(&payload)?.as_bytes())?;
     Ok(count)
@@ -215,7 +214,7 @@ mod tests {
         merged.review = Review::Approved;
         merged.review_by = vec!["Mohammed-Ali-1".into()];
 
-        let payload = raw_payload(&[merged], "enekos");
+        let payload = raw_payload(&[merged], "enekos", "2026-09-16T10:00:00Z");
         let nodes = payload["nodes"].as_array().unwrap();
         let edges = payload["edges"].as_array().unwrap();
 
@@ -238,7 +237,7 @@ mod tests {
 
     #[test]
     fn every_node_carries_the_full_column_set_fusion_expects() {
-        let payload = raw_payload(&[pr("join-com/data", 1, "x")], "enekos");
+        let payload = raw_payload(&[pr("join-com/data", 1, "x")], "enekos", "2026-09-16T10:00:00Z");
         for node in payload["nodes"].as_array().unwrap() {
             for col in ["id", "type", "title", "summary", "status", "state", "updated", "path", "url"] {
                 assert!(node.get(col).is_some(), "node {node} has no {col}");
@@ -251,7 +250,7 @@ mod tests {
         let mut red = pr("join-com/data", 7280, "feat: prompts");
         red.checks = Checks::Red;
         red.failing = vec!["ci/circleci: test".into()];
-        let payload = raw_payload(&[red], "enekos");
+        let payload = raw_payload(&[red], "enekos", "2026-09-16T10:00:00Z");
         let node = payload["nodes"].as_array().unwrap().iter()
             .find(|n| n["id"] == "gh:join-com/data#7280").unwrap();
         assert_eq!(node["summary"], "ci/circleci: test");
@@ -261,11 +260,11 @@ mod tests {
     #[test]
     fn writing_raw_lands_where_fusion_looks_for_it() {
         let root = scratch("raw");
-        let count = write_raw(&root, &[pr("join-com/data", 7276, "fix: anchor")], "enekos").unwrap();
+        let count = write_raw(&root, &[pr("join-com/data", 7276, "fix: anchor")], "enekos", "2026-09-16T10:00:00Z").unwrap();
         assert!(count >= 3);
         let text = fs::read_to_string(root.join("graph/raw/watch.json")).unwrap();
         let back: Value = serde_json::from_str(&text).unwrap();
-        assert!(back["extracted_at"].as_str().unwrap().ends_with('Z'));
+        assert_eq!(back["extracted_at"], "2026-09-16T10:00:00Z");
         assert_eq!(back["nodes"].as_array().unwrap().len(), count);
         let _ = fs::remove_dir_all(&root);
     }

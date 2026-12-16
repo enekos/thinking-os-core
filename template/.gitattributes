@@ -4,6 +4,5 @@
 index.md                -diff linguist-generated
 graph/views/**          -diff linguist-generated
 
-# Not listed on purpose: graph/wiki-*.tsv (small, moves only with a page) and the
-# append-only ledgers graph/events/ and inbox/events/ — nothing regenerates
-# them, so their diff is the only review they get.
+# Review the wiki's own graph changes and editable inbox proposals in Git.
+# The local SQLite event history and journals are excluded by .gitignore.

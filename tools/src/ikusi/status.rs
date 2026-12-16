@@ -4,12 +4,6 @@
 
 use crate::watch::model::{Checks, Issue, Lifecycle, Pr, Review, Snapshot};
 use serde_json::{Value, json};
-use std::path::Path;
-
-pub fn load(root: &Path) -> Option<Snapshot> {
-    let text = std::fs::read_to_string(root.join(crate::watch::model::STATE_FILE)).ok()?;
-    serde_json::from_str(&text).ok()
-}
 
 /// Newest first. State written before `created` was read has only the day of
 /// the last update to go on.

@@ -25,7 +25,9 @@ sare extract  →  graph/raw/*.json  →  sare fuse  →  nodes.tsv + edges.tsv 
  github-issues/linear                                  wiki-{nodes,edges}.tsv (tracked)    projects.md, health.md
 ```
 
-zaindu's `graph/raw/watch.json` is another input to fusion — see
+zaindu keeps event history and the current checkpoint in
+`graph/events.sqlite3`. Use `zaindu events --subject <node>` for a timeline.
+Its `graph/raw/watch.json` projection feeds fusion. See
 [references/zaindu.md](references/zaindu.md).
 
 Never write a TSV by hand and never hand-edit a generated view. Edges come from
@@ -133,7 +135,7 @@ tool calls and transcripts stay out of the graph.
 - [references/integrations.md](references/integrations.md) — GitHub as a graph: the queries, stacked PRs, failure modes.
 - [references/linear.md](references/linear.md) — Linear, opt-in: the `linear:` key, issue/milestone/cycle nodes, `TRACKS`, the issue events.
 - [references/ikusi.md](references/ikusi.md) — the viewer on `127.0.0.1:4747`, and `sare viz` for a static file.
-- [references/zaindu.md](references/zaindu.md) — the GitHub and Linear event watcher: searches, ledger, inbox proposals, the two fields it re-derives.
+- [references/zaindu.md](references/zaindu.md) — the GitHub and Linear event watcher: searches, SQLite history, inbox proposals, the two fields it re-derives.
 - [references/code.md](references/code.md) — the crate, its three binaries, install and test commands.
 
 ## Credits

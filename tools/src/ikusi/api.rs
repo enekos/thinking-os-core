@@ -367,9 +367,10 @@ pub fn app(live: Live) -> App {
         })
         .get("/api/status", "My latest open PRs and Linear issues, from the poller's snapshot.", |c: &Ctx| {
             let live = c.state::<Live>();
-            match crate::ikusi::status::load(&live.paths.root) {
-                Some(snap) => ok(&crate::ikusi::status::board(&snap, number(c, "limit", 12, 100).max(1))),
-                None => fail(404, "zaindu has not polled yet — run `zaindu poll`"),
+            match crate::watch::store::snapshot(&live.paths.root) {
+                Ok(Some(snap)) => ok(&crate::ikusi::status::board(&snap, number(c, "limit", 12, 100).max(1))),
+                Err(e) => fail(500, &format!("watcher database: {e}")),
+                Ok(None) => fail(404, "zaindu has not polled yet — run `zaindu poll`"),
             }
         })
         .post("/api/open", "Open a node's file locally (editor, Finder).", |c: &Ctx| {
