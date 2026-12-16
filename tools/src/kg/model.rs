@@ -1,7 +1,5 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::Path;
 
 pub const NODE_COLS: [&str; 9] = [
     "id", "type", "title", "summary", "status", "state", "updated", "path", "url",
@@ -135,44 +133,7 @@ pub fn clean(value: &str) -> String {
     out.trim().to_string()
 }
 
-pub fn write_tsv(path: &Path, cols: &[&str], rows: &[Vec<String>]) -> std::io::Result<()> {
-    let mut text = String::new();
-    text.push_str(&cols.join("\t"));
-    text.push('\n');
-    for row in rows {
-        let cleaned: Vec<String> = row.iter().map(|c| clean(c)).collect();
-        text.push_str(&cleaned.join("\t"));
-        text.push('\n');
-    }
-    super::write_atomic(path, text.as_bytes())
-}
-
 pub type Row = BTreeMap<String, String>;
-
-pub fn read_tsv(path: &Path) -> Vec<Row> {
-    let text = match fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(_) => return Vec::new(),
-    };
-    let mut lines = text.lines();
-    let cols: Vec<&str> = match lines.next() {
-        Some(h) => h.split('\t').collect(),
-        None => return Vec::new(),
-    };
-    let mut out = Vec::new();
-    for line in lines {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let parts: Vec<&str> = line.split('\t').collect();
-        let mut row = Row::new();
-        for (i, col) in cols.iter().enumerate() {
-            row.insert((*col).to_string(), parts.get(i).copied().unwrap_or("").to_string());
-        }
-        out.push(row);
-    }
-    out
-}
 
 pub fn get<'a>(row: &'a Row, col: &str) -> &'a str {
     row.get(col).map(String::as_str).unwrap_or("")

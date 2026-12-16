@@ -42,13 +42,13 @@ the graph: a ticket id in a branch name is not an edge.
 
 A project page claims a Linear project:
 
-```yaml
-edges:
-  - "TRACKS lin:project:76ed37275476"
+```bash
+sare edge add my-project TRACKS lin:project:76ed37275476
+sare build pages
 ```
 
 Find the id with `sare hop APP-123` (the `SCOPED_TO` target) or
-`grep milestone graph/nodes.tsv`. With that edge `projects.md` gains `tracks`
+`sqlite3 -readonly graph/graph.sqlite3 "SELECT id FROM nodes WHERE type='milestone'"`. With that edge `projects.md` gains `tracks`
 and `my open tickets` columns, and every issue event of that Linear project is
 filed under the page (`· [[my-project]]` in the proposal line).
 
@@ -89,7 +89,7 @@ Rules it keeps:
   `partial poll — linear: …` in `scripts/zaindu-poll.log` while a manual
   `zaindu poll` works.
 - **`linear` is not installed or not authenticated** — `sare extract linear`
-  emits nothing and says so; fusion keeps the last `graph/raw/linear.json`.
+  reports a failure and retains the last complete SQLite snapshot.
 - **More than 400 assigned issues in the window** — pagination stops, sare
   reports a partial pull and zaindu keeps the last full list. Narrow
   `--since-days`.

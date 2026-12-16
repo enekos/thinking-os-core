@@ -6,10 +6,9 @@ use std::path::PathBuf;
 fn scratch(name: &str) -> Paths {
     let root = std::env::temp_dir().join(format!("sare-test-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(root.join("graph/raw")).unwrap();
+    fs::create_dir_all(root.join("graph")).unwrap();
     let wiki = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
     fs::copy(wiki.join("template/graph/ontology.yaml"), root.join("graph/ontology.yaml")).unwrap();
-    fs::write(root.join("graph/services.tsv"), "id\ttype\ttitle\tsummary\n").unwrap();
     Paths { root }
 }
 
@@ -80,7 +79,7 @@ fn a_slug_survives_every_way_a_link_is_written() {
 }
 
 #[test]
-fn tsv_storage_never_carries_a_tab_or_a_newline() {
+fn display_text_normalizes_tabs_and_newlines() {
     assert_eq!(kg::clean("a\tb\nc"), "a b c");
     assert_eq!(kg::clean("  padded \n"), "padded");
     let e = Edge::new("a", "DEPENDS_ON", "b", "2026-09-16", "page", 1.0, "x");
@@ -141,7 +140,8 @@ fn code_memory_is_bounded_temporal_and_evidence_based() {
     )
     .unwrap();
 
-    let pages = extract::pages(&paths, &ont(&paths));
+    kg::claims::migrate(&paths).unwrap();
+    let pages = extract::pages(&paths, &ont(&paths)).unwrap();
     assert!(pages.problems.is_empty(), "{:?}", pages.problems);
     let attempt = pages.nodes.iter().find(|node| node.id == "transcript-index").unwrap();
     assert_eq!(attempt.state, "transcript volume hides durable decisions");
@@ -149,11 +149,9 @@ fn code_memory_is_bounded_temporal_and_evidence_based() {
     assert_eq!(passed.updated, "2026-01-04T11:00:00+00:00");
     assert_eq!(passed.state, "exit 0 · cargo test context");
 
-    let git = extract::git(&paths, &ont(&paths));
+    let git = extract::git(&paths, &ont(&paths)).unwrap();
     assert!(git.problems.is_empty(), "{:?}", git.problems);
-    put_raw(&paths, "pages", pages.nodes, pages.edges);
-    put_raw(&paths, "git", git.nodes, git.edges);
-    let fused = fuse::fuse(&paths, &ont(&paths));
+    let fused = fuse::fuse(&paths, &ont(&paths)).unwrap();
     assert!(fused.rejected.is_empty(), "{:?}", fused.rejected);
 
     let rid = format!("local:{}", repo.display());
@@ -197,15 +195,24 @@ fn code_memory_is_bounded_temporal_and_evidence_based() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("pages"));
     assert!(stdout.contains("git"));
-    assert!(!stdout.contains("github"), "local builds must not contact GitHub: {stdout}");
-    assert!(kg::read_tsv(&paths.nodes_tsv()).iter().any(|node| kg::get(node, "id") == commit_id(&first)));
+    assert!(
+        !stdout.contains("github"),
+        "local builds must not contact GitHub: {stdout}"
+    );
+    assert!(
+        kg::store::snapshot(&paths)
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|node| kg::get(node, "id") == commit_id(&first))
+    );
 
     let mut legacy = ont(&paths);
     legacy.nodes.remove("commit");
     legacy.nodes.remove("path");
     legacy.relations.remove("CONTAINS");
     legacy.relations.remove("TOUCHES");
-    let legacy_pull = extract::git(&paths, &legacy);
+    let legacy_pull = extract::git(&paths, &legacy).unwrap();
     assert!(legacy_pull.nodes.iter().all(|node| node.kind == "repo"));
     assert!(legacy_pull.edges.iter().all(|edge| edge.rel == "LIVES_IN"));
     let _ = fs::remove_dir_all(&paths.root);
@@ -230,7 +237,8 @@ fn failed_or_incomplete_tests_cannot_claim_verification() {
     )
     .unwrap();
 
-    let pages = extract::pages(&paths, &ont(&paths));
+    kg::claims::migrate(&paths).unwrap();
+    let pages = extract::pages(&paths, &ont(&paths)).unwrap();
     assert!(pages.problems.iter().any(|problem| problem.contains("cannot declare VERIFIES")));
     assert!(pages.problems.iter().any(|problem| problem.contains("command is required")));
     assert!(!pages.edges.iter().any(|edge| edge.rel == "VERIFIES"));
@@ -305,14 +313,13 @@ fn only_done_merged_verified_readable_code_becomes_an_exemplar() {
     test_page("unfinished-pass", "unfinished", &head, "passed", 0);
     test_page("sprawling-pass", "sprawling", &head, "passed", 0);
 
-    let pages = extract::pages(&paths, &ont(&paths));
+    kg::claims::migrate(&paths).unwrap();
+    let pages = extract::pages(&paths, &ont(&paths)).unwrap();
     assert!(pages.problems.iter().any(|p| p.contains("EXEMPLIFIES is earned")), "{:?}", pages.problems);
     assert!(!pages.edges.iter().any(|e| e.rel == "EXEMPLIFIES"), "pages never emit EXEMPLIFIES");
     assert_eq!(pages.nodes.iter().find(|n| n.id == "good").unwrap().state, "ids cannot be mixed up");
-    let pulled = extract::git(&paths, &ont(&paths));
-    put_raw(&paths, "pages", pages.nodes, pages.edges);
-    put_raw(&paths, "git", pulled.nodes, pulled.edges);
-    let fused = fuse::fuse(&paths, &ont(&paths));
+    let _pulled = extract::git(&paths, &ont(&paths)).unwrap();
+    let fused = fuse::fuse(&paths, &ont(&paths)).unwrap();
     let exemplars: Vec<&str> = fused
         .edges
         .values()
@@ -325,7 +332,9 @@ fn only_done_merged_verified_readable_code_becomes_an_exemplar() {
         .collect();
     assert_eq!(exemplars, ["good"]);
 
-    let held: std::collections::HashMap<String, String> = kg::read_tsv(&paths.raw().join("exemplars.tsv"))
+    let held: std::collections::HashMap<String, String> = kg::store::snapshot(&paths)
+        .unwrap()
+        .held
         .iter()
         .map(|r| (kg::get(r, "id").to_string(), kg::get(r, "reason").to_string()))
         .collect();
@@ -372,7 +381,7 @@ fn fusion_rejects_an_edge_whose_endpoints_have_the_wrong_type() {
             Edge::new("bai", "DEPENDS_ON", "ghost", "", "page", 1.0, "dangling"),
         ],
     );
-    let fused = fuse::fuse(&paths, &o);
+    let fused = fuse::fuse(&paths, &o).unwrap();
     let kept: Vec<String> = fused.edges.values().map(|e| e.evidence.clone()).collect();
     assert_eq!(kept, vec!["valid"]);
 
@@ -404,7 +413,7 @@ fn a_many_to_one_relation_keeps_only_its_best_edge() {
             Edge::new("gh:acme/app#1", "OPENED_IN", "gh:acme/app", "2026-09-02", "github", 1.0, "strong"),
         ],
     );
-    let fused = fuse::fuse(&paths, &o);
+    let fused = fuse::fuse(&paths, &o).unwrap();
     let kept: Vec<String> = fused.edges.values().map(|e| e.evidence.clone()).collect();
     assert_eq!(kept, vec!["strong"]);
     assert!(fused.rejected[0].1.contains("many-to-one"));
@@ -422,7 +431,7 @@ fn an_alias_and_a_missing_endpoint_are_settled_before_the_gate() {
         vec![Node::new("gh:acme/app#7276", "pr"), Node::new("octocat", "person")],
         vec![Edge::new("gh:acme/app#7276", "AUTHORED_BY", "octocat", "", "github", 1.0, "pr")],
     );
-    let fused = fuse::fuse(&paths, &o);
+    let fused = fuse::fuse(&paths, &o).unwrap();
     assert!(fused.nodes.contains("octo-cat"), "the alias is canonicalised on the node");
     assert!(!fused.nodes.contains("octocat"), "and the alias itself never becomes a second node");
     assert_eq!(fused.edges.values().next().unwrap().dst, "octo-cat");
@@ -439,7 +448,7 @@ fn a_pr_no_extractor_saw_is_minted_as_not_open() {
         vec![Node::new("my-app", "project")],
         vec![Edge::new("my-app", "DEPENDS_ON", "gh:acme/app#1", "", "page", 1.0, "projects/my-app.md")],
     );
-    let fused = fuse::fuse(&paths, &o);
+    let fused = fuse::fuse(&paths, &o).unwrap();
     let pr = fused.nodes.get("gh:acme/app#1").expect("minted");
     assert_eq!(pr.kind, "pr");
     assert_eq!(pr.status, "not-open");
@@ -463,7 +472,7 @@ fn a_higher_confidence_source_wins_and_records_the_loser() {
         vec![],
         vec![Edge::new("gh:r/p#2", "DEPENDS_ON", "gh:r/p#1", "2026-09-02", "github", 1.0, "base=feat")],
     );
-    let fused = fuse::fuse(&paths, &o);
+    let fused = fuse::fuse(&paths, &o).unwrap();
     let e = fused.edges.values().next().unwrap();
     assert_eq!(e.prov, "github");
     assert_eq!(e.evidence, "base=feat +git");
@@ -473,9 +482,7 @@ fn a_higher_confidence_source_wins_and_records_the_loser() {
 fn the_views_read_the_graph_the_way_a_human_would() {
     let paths = scratch("views");
     let o = ont(&paths);
-    fs::write(
-        paths.nodes_tsv(),
-        "id\ttype\ttitle\tsummary\tstatus\tstate\tupdated\tpath\turl\n\
+    let nodes = "id\ttype\ttitle\tsummary\tstatus\tstate\tupdated\tpath\turl\n\
          bai\tproject\tbai\ta box that listens\tactive\t\t2026-09-16\tprojects/bai.md\t\n\
          ghost\tproject\tghost\t\tactive\t\t\tprojects/ghost.md\t\n\
          llm-wiki\tconcept\tLLM wiki\tthe pattern\t\t\t\tconcepts/llm-wiki.md\t\n\
@@ -483,22 +490,17 @@ fn the_views_read_the_graph_the_way_a_human_would() {
          gh:acme/app#7277\tpr\tfeat: green\t\topen\t\t2026-09-16\t\t\n\
          gh:acme/app#7000\tpr\told\t\tmerged\t\t2026-09-01\t\t\n\
          gh:acme/web#9\tpr\ttheirs\t\tdraft\t\t2026-09-16\t\t\n\
-         octocat\tperson\tocto\t\t\t\t\t\t\n",
-    )
-    .unwrap();
-    fs::write(
-        paths.edges_tsv(),
-        "src\trel\tdst\tsince\tprov\tconf\tevidence\n\
+         octocat\tperson\tocto\t\t\t\t\t\t\n";
+    let edges = "src\trel\tdst\tsince\tprov\tconf\tevidence\n\
          llm-wiki\tAPPLIES_TO\tbai\t\tpage\t1.00\tx\n\
          gh:acme/app#7277\tAUTHORED_BY\toctocat\t\tgithub\t1.00\tx\n\
          gh:acme/app#7276\tAUTHORED_BY\toctocat\t\tgithub\t1.00\tx\n\
          gh:acme/app#7000\tAUTHORED_BY\toctocat\t\tgithub\t1.00\tx\n\
          gh:acme/app#7277\tDEPENDS_ON\tgh:acme/app#7276\t\tgithub\t1.00\tx\n\
-         octocat\tREVIEWS\tgh:acme/web#9\t\tgithub\t1.00\tx\n",
-    )
-    .unwrap();
+         octocat\tREVIEWS\tgh:acme/web#9\t\tgithub\t1.00\tx\n";
 
-    let graph = serve::Graph::load(&paths);
+    fixture(&paths, nodes, edges);
+    let graph = serve::Graph::load(&paths).unwrap();
     let index = graph.view_index();
     assert!(index.contains("- [bai](projects/bai.md) — a box that listens"));
     assert!(index.contains("- [ghost](projects/ghost.md) — **orphan, no summary**"));
@@ -517,7 +519,7 @@ fn the_views_read_the_graph_the_way_a_human_would() {
     assert!(work.contains("- acme/web#9 (draft) — theirs"));
     assert!(graph.view_work(None).contains("No owner configured"));
 
-    let health = graph.view_health(&paths, &o);
+    let health = graph.view_health(&o);
     assert!(health.contains("nodes **8** · edges **6**"));
     assert!(health.contains("## 5 · Active projects with no reachable repo (2)"));
 
@@ -582,7 +584,7 @@ fn linear_issues_fuse_into_the_graph_and_reach_the_views() {
         }],
         vec![Edge::new("importer", "TRACKS", "lin:project:76ed37275476", "", "page", 1.0, "projects/importer.md")],
     );
-    let fused = fuse::fuse(&paths, &o);
+    let fused = fuse::fuse(&paths, &o).unwrap();
     assert!(fused.rejected.is_empty(), "rejected: {:?}", fused.rejected);
     let has = |src: &str, rel: &str, dst: &str| {
         fused.edges.values().any(|e| e.src == src && e.rel == rel && e.dst == dst)
@@ -595,8 +597,7 @@ fn linear_issues_fuse_into_the_graph_and_reach_the_views() {
     assert!(has("gh:acme/app#41", "IMPLEMENTS", "APP-12"));
     assert_eq!(fused.nodes.get("gh:acme/app#41").map(|n| n.kind.as_str()), Some("pr"));
 
-    fuse::write(&paths, &fused).unwrap();
-    let graph = serve::Graph::load(&paths);
+    let graph = serve::Graph::load(&paths).unwrap();
 
     let work = graph.view_work(Some("octocat"));
     assert!(work.contains("## Tickets (2)"), "{work}");
@@ -704,22 +705,15 @@ fn every_type_lands_in_a_world_with_a_shape() {
 #[test]
 fn the_page_carries_the_graph_and_nothing_external() {
     let paths = scratch("viz");
-    fs::write(
-        paths.nodes_tsv(),
-        "id\ttype\ttitle\tsummary\tstatus\tstate\tupdated\tpath\turl\n\
+    let nodes = "id\ttype\ttitle\tsummary\tstatus\tstate\tupdated\tpath\turl\n\
          bai\tproject\tbai\ta box\tactive\t\t\tprojects/bai.md\t\n\
          llm-wiki\tconcept\tLLM wiki\t\t\t\t\tconcepts/llm-wiki.md\t\n\
-         lonely\tsource\tlonely\t\t\t\t\tsources/lonely.md\t\n",
-    )
-    .unwrap();
-    fs::write(
-        paths.edges_tsv(),
-        "src\trel\tdst\tsince\tprov\tconf\tevidence\n\
-         llm-wiki\tAPPLIES_TO\tbai\t\tpage\t1.00\tx\n",
-    )
-    .unwrap();
+         lonely\tsource\tlonely\t\t\t\t\tsources/lonely.md\t\n";
+    let edges = "src\trel\tdst\tsince\tprov\tconf\tevidence\n\
+         llm-wiki\tAPPLIES_TO\tbai\t\tpage\t1.00\tx\n";
 
-    let graph = serve::Graph::load(&paths);
+    fixture(&paths, nodes, edges);
+    let graph = serve::Graph::load(&paths).unwrap();
     let scene = os::sare::viz::build(&graph, 60);
     assert_eq!(scene.nodes.len(), 3);
     assert_eq!(scene.edges.len(), 1);
@@ -748,7 +742,7 @@ fn the_page_carries_the_graph_and_nothing_external() {
 #[test]
 fn a_reader_never_sees_a_half_written_file() {
     let paths = scratch("atomic");
-    let target = paths.raw().join("watch.json");
+    let target = paths.graph().join("atomic-test.json");
     fs::write(&target, b"{\"nodes\":[],\"edges\":[]}").unwrap();
 
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -777,7 +771,7 @@ fn a_reader_never_sees_a_half_written_file() {
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     assert_eq!(reader.join().unwrap(), 0, "a concurrent reader saw a torn file");
 
-    let leftovers: Vec<String> = fs::read_dir(paths.raw())
+    let leftovers: Vec<String> = fs::read_dir(paths.graph())
         .unwrap()
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().to_string())
@@ -788,7 +782,7 @@ fn a_reader_never_sees_a_half_written_file() {
 }
 
 #[test]
-fn only_the_wikis_own_claims_reach_the_tracked_projection() {
+fn wiki_views_select_only_page_claims() {
     let paths = scratch("projection");
     let node = |id: &str, kind: &str, path: &str| Node {
         id: id.into(),
@@ -805,19 +799,57 @@ fn only_the_wikis_own_claims_reach_the_tracked_projection() {
         conf: 1.0,
         evidence: String::new(),
     };
-    let mut fused = fuse::Fused { nodes: os::sare::Ordered::new(), edges: os::sare::Ordered::new(), rejected: Vec::new() };
-    fused.nodes.insert("bai", node("bai", "project", "projects/bai.md"));
-    fused.nodes.insert("gh:enekos/bai#1", node("gh:enekos/bai#1", "pr", ""));
-    fused.nodes.insert("gh:enekos/bai", node("gh:enekos/bai", "repo", "/Users/x/bai"));
-    fused.edges.insert("a", edge("llm-wiki", "APPLIES_TO", "bai", "page"));
-    fused.edges.insert("b", edge("gh:enekos/bai#1", "OPENED_IN", "gh:enekos/bai", "github"));
-    fused.edges.insert("c", edge("bai", "LIVES_IN", "gh:enekos/bai", "git"));
+    put_raw(
+        &paths,
+        "pages",
+        vec![
+            node("bai", "project", "projects/bai.md"),
+            node("gh:enekos/bai#1", "pr", ""),
+            node("gh:enekos/bai", "repo", "/Users/x/bai"),
+        ],
+        vec![
+            edge("bai", "DEPENDS_ON", "gh:enekos/bai#1", "page"),
+            edge("gh:enekos/bai#1", "OPENED_IN", "gh:enekos/bai", "github"),
+            edge("bai", "LIVES_IN", "gh:enekos/bai", "git"),
+        ],
+    );
+    fuse::fuse(&paths, &ont(&paths)).unwrap();
+    let snapshot = kg::store::snapshot(&paths).unwrap();
+    assert_eq!(snapshot.nodes.len(), 3);
+    assert_eq!(snapshot.edges.len(), 3);
+    let db = rusqlite::Connection::open(paths.root.join(kg::store::DATABASE)).unwrap();
+    let ids = |sql: &str| {
+        db.prepare(sql)
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    assert_eq!(ids("SELECT id FROM wiki_nodes"), ["bai"]);
+    assert_eq!(ids("SELECT src FROM wiki_edges"), ["bai"]);
+}
 
-    fuse::write(&paths, &fused).unwrap();
-    let ids = |p: PathBuf| kg::read_tsv(&p).iter().map(|r| kg::get(r, "id").to_string()).collect::<Vec<_>>();
-    let srcs = |p: PathBuf| kg::read_tsv(&p).iter().map(|r| kg::get(r, "src").to_string()).collect::<Vec<_>>();
-    assert_eq!(ids(paths.nodes_tsv()).len(), 3);
-    assert_eq!(ids(paths.wiki_nodes_tsv()), ["bai"]);
-    assert_eq!(srcs(paths.edges_tsv()).len(), 3);
-    assert_eq!(srcs(paths.wiki_edges_tsv()), ["llm-wiki"]);
+fn fixture(paths: &Paths, nodes: &str, edges: &str) {
+    let nodes = nodes
+        .lines()
+        .skip(1)
+        .map(|row| {
+            let mut n = Node::default();
+            for (field, value) in kg::NODE_COLS.iter().zip(row.split('\t')) {
+                n.set(field, value);
+            }
+            n
+        })
+        .collect();
+    let edges = edges
+        .lines()
+        .skip(1)
+        .map(|row| {
+            let c: Vec<_> = row.split('\t').collect();
+            Edge::new(c[0], c[1], c[2], c[3], c[4], c[5].parse().unwrap(), c[6])
+        })
+        .collect();
+    put_raw(paths, "pages", nodes, edges);
+    fuse::fuse(paths, &ont(paths)).unwrap();
 }

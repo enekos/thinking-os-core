@@ -3,8 +3,6 @@ title: TypeScript domain design patterns
 summary: "modern TypeScript patterns for branded identifiers, discriminated states, exhaustive transitions, validated boundaries, typed errors, small ports, immutable messages, and executable type-level tests"
 type: concept
 updated: 2026-11-17
-edges:
-  - "APPLIES_TO osagai"
 ---
 
 # TypeScript domain design patterns

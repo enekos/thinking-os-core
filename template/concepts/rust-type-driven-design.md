@@ -3,8 +3,6 @@ title: Rust type-driven design patterns
 summary: "advanced Rust API patterns for making invalid states unrepresentable: validated newtypes, enum state machines, typestate, capabilities, sealed traits, dispatch choices, and compile-time verification"
 type: concept
 updated: 2026-11-17
-edges:
-  - "APPLIES_TO sutegi"
 ---
 
 # Rust type-driven design patterns

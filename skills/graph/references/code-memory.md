@@ -39,18 +39,18 @@ summary: "compile the decisions and code history needed for one coding objective
 type: task
 status: active
 updated: 2026-11-17
-project: thinking-os-core
-commits:
-  - 9f86d08123456789abcdef0123456789abcdef0123
 ---
 ```
 
-`project` creates `task PART_OF project`. Each entry in `commits` resolves to
-`commit IMPLEMENTS task`; there is no issue-key or commit-message inference.
-Add a SHA after the commit exists. Optional `issue: gh:owner/repo/issues/123`
-(or `issue: APP-123` for Linear) creates `task TRACKS issue`; retain acceptance
-criteria in the task rather than copying the issue description. Keep acceptance criteria and constraints in
-the body, not in graph attributes.
+```bash
+sare edge add add-scoped-context project thinking-os-core
+sare edge add add-scoped-context commits 9f86d08123456789abcdef0123456789abcdef0123
+sare edge add add-scoped-context issue gh:owner/repo/issues/123
+```
+
+A project reference creates `PART_OF`. Each commit creates `IMPLEMENTS`
+once its SHA resolves. The optional issue reference creates `TRACKS` and
+also accepts a Linear ID. Keep acceptance criteria in the page body.
 
 ## Attempt — what not to repeat
 
@@ -63,12 +63,11 @@ summary: "store complete agent transcripts as graph nodes"
 type: attempt
 status: rejected
 updated: 2026-11-17
-task: add-scoped-context
 rejection: "transcript volume obscures durable decisions without adding useful evidence"
 ---
 ```
 
-This creates `attempt ATTEMPTS task`. `summary` is the concise approach;
+Run `sare edge add index-every-call task add-scoped-context` to record `ATTEMPTS`. `summary` is the concise approach;
 `rejection` is preserved in the node's `state` column. The body may name the
 failing result or constraint. Do not paste a session log. Successful work is a
 commit, not an attempt page.
@@ -84,14 +83,17 @@ summary: "all context selection fixtures passed"
 type: test
 status: passed
 ran_at: 2026-11-17T18:30:00Z
-task: add-scoped-context
-commit: 9f86d08123456789abcdef0123456789abcdef0123
 command: "cargo test --manifest-path tools/Cargo.toml --test sare context"
 exit_code: 0
 ---
 ```
 
-Every result creates `test TESTS task` and `test TESTS commit`. Only
+```bash
+sare edge add context-regression task add-scoped-context
+sare edge add context-regression commit 9f86d08123456789abcdef0123456789abcdef0123
+```
+
+Commit `graph/claims.sqlite3` with these pages. Every result creates `test TESTS task` and `test TESTS commit`. Only
 `status: passed` together with `exit_code: 0` also creates `VERIFIES` edges.
 Failed and errored executions remain visible as test nodes without claiming
 correctness. `command` and `exit_code` are preserved in `state`; `ran_at` is the
@@ -109,15 +111,14 @@ Most tasks are bookkeeping. A few are code you would point the next engineer
 engineering library. Those are exemplars, and the graph only holds the ones
 that are earned.
 
-Nominate a finished task with an `exemplar:` block:
+Nominate a finished task in SQLite.
 
-```yaml
-exemplar:
-  concepts: [rust-type-driven-design]        # library concept pages it demonstrates
-  why: "validated newtype ids make a cross-tenant write unrepresentable"
+```bash
+sare edge add add-scoped-context concepts rust-type-driven-design
+sare edge add add-scoped-context why "Validated IDs prevent cross-tenant writes"
 ```
 
-The block is a nomination. `sare extract git` writes `task EXEMPLIFIES concept`
+`sare extract git` writes `task EXEMPLIFIES concept`
 only when every rule holds, and lists the rest in `health.md` §7 with the reason:
 
 1. `status: done`.
@@ -130,7 +131,7 @@ only when every rule holds, and lists the rest in `health.md` §7 with the reaso
 5. The commits touch at most `gate.max_exemplar_paths` paths (25). Larger
    changes are not readable as an example; nominate the smaller follow-up.
 
-`EXEMPLIFIES` in `edges:` is refused: no page can declare itself an example.
+Only the gate can grant `EXEMPLIFIES`.
 `why` becomes the task node's `state`; `graph/views/exemplars.md` lists the
 shelf by concept with commit links and the verifying test.
 
@@ -161,15 +162,11 @@ sare hop add-scoped-context -d 2 # task → commits/tests → changed paths
 sare why path:gh:enekos/thinking-os-core:tools/src/sare/extract.rs
 ```
 
-Useful relation slices:
+Inspect particular relations with SQLite.
 
 ```bash
-grep -P '\tIMPLEMENTS\t' graph/edges.tsv
-grep -P '\tTOUCHES\t' graph/edges.tsv
-grep -P '\tVERIFIES\t' graph/edges.tsv
-grep -P '\tEXEMPLIFIES\t' graph/edges.tsv
+sqlite3 -readonly graph/graph.sqlite3 "SELECT src,rel,dst FROM edges WHERE rel IN ('IMPLEMENTS','TOUCHES','VERIFIES','EXEMPLIFIES') LIMIT 50"
 ```
 
-`IMPLEMENTS`, `ATTEMPTS`, `TESTS`, and `VERIFIES` are curator declarations with
-provenance `page`; `EXEMPLIFIES` is a curator nomination that sare confirms. `CONTAINS` and `TOUCHES` come from git with provenance `git`.
-Fusion still validates every endpoint and relation against the ontology.
+Authored links carry `page` provenance. Git provides `CONTAINS` and `TOUCHES`.
+Fusion validates every endpoint and relation against the ontology.

@@ -31,7 +31,7 @@ suite. `make e2e` includes live GitHub reads.
 - GitHub Issues and Linear are independent work sources. Keep source ids
   unambiguous and preserve cached state on incomplete remote reads.
 - Keep transcripts, diffs and tool logs out of durable graph memory.
-- Never hand-edit generated TSVs/views. Change source, then rebuild.
+- Keep relationships in SQLite via `sare edge`. Rebuild generated reports with `sare build pages`.
 - Run targeted checks while iterating; run required workspace checks before
   finishing. Report actual results and missing checks; do not claim speedups
   without measurements. Preserve unrelated edits; no AI-attribution trailers.

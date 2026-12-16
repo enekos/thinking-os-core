@@ -270,7 +270,7 @@ save_config
 
 step "wiki → $WIKI"
 if [ -f "$WIKI/graph/ontology.yaml" ]; then
-  note "existing wiki: pages untouched"
+  note "existing wiki: migrating relationship fields to graph/claims.sqlite3, keeping page bodies"
   mkdir -p "$WIKI/scripts"
   # Preserve local hooks around the timer command when upgrading a wiki.
   timer_script="$WIKI/scripts/zaindu-poll.sh"
@@ -285,7 +285,7 @@ if [ -f "$WIKI/graph/ontology.yaml" ]; then
   cp "$CORE/template/scripts/autocommit.sh" "$WIKI/scripts/"
   chmod +x "$timer_script" "$WIKI/scripts/autocommit.sh"
   # Existing wikis own their ignore files. Add only missing entries, before polling.
-  for pattern in '/graph/events.sqlite3' '/graph/events.sqlite3-*' '/graph/events.sqlite3.lock'; do
+  for pattern in '/graph/events.sqlite3' '/graph/graph.sqlite3' '/graph/*.sqlite3-*' '/graph/*.sqlite3.lock'; do
     grep -Fqx "$pattern" "$WIKI/.gitignore" 2>/dev/null || printf '\n%s\n' "$pattern" >> "$WIKI/.gitignore"
   done
   [ -e "$WIKI/Makefile" ] || cp "$CORE/template/Makefile" "$WIKI/Makefile"
@@ -349,13 +349,15 @@ fi
 
 step "first run"
 export THINKING_OS_ROOT="$WIKI"
+sare migrate --root "$WIKI" || die "relationship migration failed. Correct the reported input and rerun install."
 zaindu poll --root "$WIKI" --summary || note "zaindu poll failed — see above"
 sare build >/dev/null 2>&1 || sare build pages >/dev/null
-note "$(sare fuse --root "$WIKI" 2>/dev/null | head -1)"
+graph_counts=$(sare fuse --quiet --root "$WIKI")
+note "$graph_counts"
 sare serve --root "$WIKI" >/dev/null
 rm -f "$WIKI/scripts/.autocommit-stamp"
 "$WIKI/scripts/autocommit.sh" && note "$(git -C "$WIKI" log -1 --format=%s)"
-SUMMARY+=("graph        ok   $(wc -l < "$WIKI/graph/nodes.tsv" | tr -d ' ') node rows, views in graph/views/")
+SUMMARY+=("graph        ok   $graph_counts, views in graph/views/")
 
 step "timer"
 render() { sed "s#@WIKI@#$WIKI#g" "$1" > "$2"; }

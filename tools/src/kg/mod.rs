@@ -1,10 +1,13 @@
+pub mod claims;
 pub mod model;
 pub mod ontology;
 pub mod page;
+pub mod store;
 
-pub use model::{Edge, Node, Row, clean, get, read_tsv, write_tsv, EDGE_COLS, NODE_COLS};
+pub use model::{EDGE_COLS, Edge, NODE_COLS, Node, Row, clean, get};
 pub use ontology::Ontology;
-pub use page::{frontmatter, slug, wiki_pages, Front};
+pub use page::{Front, frontmatter, slug, wiki_pages};
+pub use store::{dump_raw, load_raw};
 
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -82,26 +85,11 @@ impl Paths {
     pub fn graph(&self) -> PathBuf {
         self.root.join("graph")
     }
-    pub fn raw(&self) -> PathBuf {
-        self.root.join("graph/raw")
-    }
     pub fn views(&self) -> PathBuf {
         self.root.join("graph/views")
     }
     pub fn ontology(&self) -> PathBuf {
         self.root.join("graph/ontology.yaml")
-    }
-    pub fn nodes_tsv(&self) -> PathBuf {
-        self.root.join("graph/nodes.tsv")
-    }
-    pub fn edges_tsv(&self) -> PathBuf {
-        self.root.join("graph/edges.tsv")
-    }
-    pub fn wiki_nodes_tsv(&self) -> PathBuf {
-        self.root.join("graph/wiki-nodes.tsv")
-    }
-    pub fn wiki_edges_tsv(&self) -> PathBuf {
-        self.root.join("graph/wiki-edges.tsv")
     }
     pub fn config(&self) -> PathBuf {
         self.root.join("os.yaml")
@@ -135,10 +123,7 @@ impl Paths {
     }
 }
 
-/// Write through a temp file in the same directory, then rename. Two processes
-/// share this directory — the pipeline and the zaindu poller — and a plain
-/// `fs::write` let fusion read a half-written `raw/watch.json` and silently drop
-/// the whole source.
+/// Publish a complete generated report in one rename.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -210,7 +195,7 @@ pub fn run(args: &[&str], cwd: Option<&Path>, timeout_secs: u64) -> Option<Strin
     run_capture(&mut cmd, Duration::from_secs(timeout_secs)).ok()
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Raw {
     #[serde(default)]
     pub extracted_at: String,
@@ -218,24 +203,4 @@ pub struct Raw {
     pub nodes: Vec<Node>,
     #[serde(default)]
     pub edges: Vec<Edge>,
-}
-
-pub fn dump_raw(paths: &Paths, name: &str, nodes: &[Node], edges: &[Edge]) -> std::io::Result<()> {
-    std::fs::create_dir_all(paths.raw())?;
-    let payload = Raw {
-        extracted_at: crate::clock::stamp(),
-        nodes: nodes.to_vec(),
-        edges: edges.to_vec(),
-    };
-    write_atomic(
-        &paths.raw().join(format!("{name}.json")),
-        serde_json::to_string_pretty(&payload).unwrap_or_default().as_bytes(),
-    )
-}
-
-pub fn load_raw(paths: &Paths, name: &str) -> Raw {
-    std::fs::read_to_string(paths.raw().join(format!("{name}.json")))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
 }

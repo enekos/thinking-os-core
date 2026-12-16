@@ -3,10 +3,6 @@ title: graph engineering
 summary: "the discipline this wiki runs on — typed edges with provenance instead of untyped links, and task graphs instead of agent chains"
 type: concept
 updated: 2026-11-17
-sources:
-  - sources/2026-09-16-graph-engineering.md
-edges:
-  - "EVIDENCED_BY 2026-09-16-graph-engineering"
 ---
 
 # graph engineering

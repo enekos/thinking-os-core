@@ -1,7 +1,7 @@
 # ikusi — the graph viewer
 
 **ikusi** (Basque: *to see*) is the graph viewer: a `sutegi` server on
-`127.0.0.1:4747` that reads `graph/nodes.tsv` and `graph/edges.tsv`.
+`127.0.0.1:4747` that reads `graph/graph.sqlite3`.
 
 ```bash
 ikusi                      # start it if it is down, then open the browser
@@ -32,7 +32,7 @@ and accepts title, ID and summary searches. Collection links narrow it by type.
    edges grouped by relation, with provenance. Neighborhood opens the map at
    the chosen hop depth. Press 1, 2 or 3 to open it at that depth. Traversal
    stops at hubs so a PR can reach its author without expanding all their PRs.
-4. **It reloads itself.** TSV mtimes are checked per request, so a `sare build`
+4. **It reloads itself.** Ikusi checks the SQLite publication revision per request, so a `sare build`
    in another terminal lands in the open tab.
 
 Large graphs open on a collection map. Line width reflects the number of
@@ -51,13 +51,8 @@ first. It reads the latest committed watcher snapshot in
 `graph/events.sqlite3`. `GET /api/status?limit=N` is the same
 data as JSON.
 
-`sare viz` writes `graph/views/graph.html` — one self-contained page, no network,
-no server — and `--dot` a graphviz file. Gitignored: rebuild it, don't diff it.
-
-```bash
-sare viz                  # the static snapshot
-sare viz --dot            # graphviz instead
-```
+Use `ikusi` for live access. A static export contains graph data in plain
+text and requires an explicit `sare viz --out FILE`. Add `--dot` for Graphviz.
 
 Colour is the **world** a node belongs to — this wiki, or code & runtime — and
 **shape** is its type within that world, so type never rides on colour alone.

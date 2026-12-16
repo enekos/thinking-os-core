@@ -47,11 +47,10 @@ Update existing pages or create new ones; 5–15 files is normal.
 - **Decision page** — a choice with rationale: `decisions/<slug>.md` with what, why, when, alternatives, consequences. Immutable once written; revisions `SUPERSEDES`.
 - **Person page** — `people/<slug>.md`.
 
-Every page you create or touch gets a one-line `summary:` and **typed `edges:`**
-— `DECIDES`, `AFFECTS`, `APPLIES_TO`, `DEPENDS_ON`, `EVIDENCED_BY`, `INVOLVES` —
-never a new bare `links:` entry. Read `graph/ontology.yaml` if unsure; an honest
-untyped `[[link]]` in the body beats a wrong typed edge. Cite the source with
-`EVIDENCED_BY <source-slug>` or the frontmatter `sources:` list.
+Give each page a one-line `summary:`. Record relationships separately with
+`sare edge add PAGE REL TARGET`. Cite a source with
+`sare edge add PAGE EVIDENCED_BY SOURCE-SLUG`. Check `graph/ontology.yaml`
+when unsure and leave uncertain connections as `[[links]]` in the body.
 
 ### 5. Rebuild
 
@@ -68,7 +67,7 @@ sare build pages
 ## [YYYY-MM-DD] ingest | <short title> → <pages touched>
 ```
 
-Commit the wiki (pages + source + log). One line to the user: "Filed X.
+Commit the wiki (pages + source + log + `graph/claims.sqlite3`). One line to the user: "Filed X.
 Touched: <pages>. Logged."
 
 ## What not to ingest

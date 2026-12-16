@@ -6,12 +6,12 @@ The discipline's pipeline, mapped onto the code that runs it. Model the domain
 | Stage | Where it lives | Notes |
 |---|---|---|
 | 1 scope & value test | settled — see below | multi-hop queries, recurring entities |
-| 2 representation | typed edges in TSV | property graph, not RDF, not a DB |
+| 2 representation | typed edges in SQLite | indexed property graph |
 | 3 ontology | `graph/ontology.yaml` | node types + relations, domain and range |
 | 4 entities | `sare extract pages/git/github/linear` | nodes, one extractor per owner |
 | 5 relations | same pass | edges, constrained to the ontology's list |
 | 6 events | `zaindu` → `graph/events.sqlite3` | GitHub and Linear transitions with indexed history |
-| 7 quality gate | `sare fuse` | domain/range, cardinality, danglers → `raw/rejected.tsv` |
+| 7 quality gate | `sare fuse` | domain/range, cardinality, danglers → `rejected` |
 | 8 fusion | `sare fuse` | alias map, conflict policy, node-attribute merge |
 | 9 serve | `sare serve` | 4 markdown views + `hop`/`why` for agents |
 
@@ -32,16 +32,19 @@ read by date. They are nodes with almost no edges, and that is correct.
 
 ## 2 — representation
 
-Property graph, stored as TSV. Chosen over the alternatives because:
+Authored inputs live in the versioned `graph/claims.sqlite3`. Each claim
+belongs to a relative page path. `sare edge list PAGE` shows the input fields.
+Use `sare edge add` and `sare edge remove` to maintain them. The `services`
+table holds manually maintained `id`, `title` and `summary` columns.
 
-- **RDF/Turtle** buys interop this graph has no consumer for.
-- **Git history** for `wiki-edges.tsv` shows exactly which facts a page change
-  added or removed. SQLite handles the separate watcher history. Only the wiki's own
-  claims (prov `page`/`legacy`) are tracked; the full `nodes.tsv`/`edges.tsv`
-  are gitignored because most of them mirror GitHub, which keeps its own
-  history, and they churn on every build.
-- **TSV over JSON** because one fact per line is greppable
-  (`grep -P '\tDEPENDS_ON\t' graph/edges.tsv`) and diffs line by line.
+`graph/graph.sqlite3` contains source snapshots and validated graph tables.
+A source replacement is atomic. Fusion publishes nodes, edges, rejections
+and a new revision together. Readers see a consistent revision.
+
+```bash
+sqlite3 -readonly graph/graph.sqlite3 "SELECT src,dst FROM edges WHERE rel='DEPENDS_ON'"
+sqlite3 -readonly graph/graph.sqlite3 "SELECT src,rel,dst,reason FROM rejected"
+```
 
 Time and provenance attach to every edge as columns: `since`, `prov`, `conf`,
 `evidence`. Decided at stage 2 on purpose — retrofitting provenance after
@@ -63,18 +66,17 @@ decision look like it settled five projects.
 
 ## 4-6 — extraction
 
-Five extractors, one per source of truth (`linear` only runs when `os.yaml` has a `linear:` key). Each writes `graph/raw/<name>.json`
-and none touches the TSVs, so fusion has exactly one place to validate.
+Five extractors, one per source of truth (`linear` only runs when `os.yaml` has a `linear:` key). Each writes `sources`, `raw_nodes` and `raw_edges`. Fusion owns validation.
 
 | Extractor | Reads | Emits |
 |---|---|---|
-| `pages` | wiki frontmatter: `edges:`, `parent:`, `sources:`, `links:` | every wiki node; declared edges at conf 1.0; legacy links as MENTIONS at 0.5 |
+| `pages` | page metadata and SQLite claims | every wiki node; declared edges at conf 1.0; legacy links as MENTIONS at 0.5 |
 | `git` | `path:` and `history:` on projects; task `commits`; test `commit` | repos and `LIVES_IN`; bounded timestamped commits and changed paths; `CONTAINS`, `TOUCHES`, declared `IMPLEMENTS`, `TESTS`, `VERIFIES` |
 | `github` | `gh search prs` then `gh pr list --json` per repo | PR nodes with check status; `OPENED_IN`, `AUTHORED_BY`, `REVIEWS`, `DEPENDS_ON` for stacks |
 | `github-issues` | `gh api graphql`: assigned open/recently closed GitHub Issues | issue/repo/person nodes; `OPENED_IN`, `ASSIGNED_TO`, `BLOCKS`, `SUBTASK_OF`, `IMPLEMENTS`; keeps last complete pull on failure |
 | `linear` | `linear api`: issues assigned to me, open or finished in the last 30 days | issue, milestone (a Linear project) and cycle nodes; `SCOPED_TO`, `PLANNED_IN`, `ASSIGNED_TO`, `SUBTASK_OF`, `BLOCKS`, and `IMPLEMENTS` from each attached PR |
 
-Plus `graph/raw/watch.json`, written by `zaindu poll` — the only source that
+Plus the `watch` snapshot, written by `zaindu poll` — the only source that
 still sees a PR after it merges.
 
 Git history is selective: 20 recent non-merge commits per project by default,
@@ -82,9 +84,7 @@ plus older commits explicitly named by tasks and test results. Commit bodies,
 diffs, file contents, tool calls and transcripts are never extracted. See
 [code-memory.md](code-memory.md).
 
-**An extractor that cannot reach its source emits nothing and says so.** It
-never crashes the pipeline and never invents a node. A missing extractor makes
-the graph smaller, not wrong.
+A failed or partial remote read keeps the last complete snapshot and reports a warning.
 
 No stage calls an LLM: structured sources (`gh --json`, `git`, YAML
 frontmatter) need no model. An LLM would only be needed to extract from prose.
@@ -93,7 +93,7 @@ frontmatter) need no model. An LLM would only be needed to extract from prose.
 
 `sare fuse` rejects, in order: unknown relation, dangling endpoint, domain
 violation, range violation, self-edge, then many-to-one cardinality (keeping the
-highest-confidence edge). Every rejection goes to `graph/raw/rejected.tsv`
+highest-confidence edge). Every rejection goes to the `rejected` table
 **with its reason** and surfaces in `health.md`.
 
 Rejections are never silently dropped. A growing pile means an extractor or the
@@ -107,8 +107,7 @@ ontology is wrong — or that pages carry genuinely broken `[[links]]`.
   projected blank; a projected value fills a blank the page left.
 - **Edge conflicts** resolve by `higher-conf-then-newer`; the loser's provenance
   is appended to the winner's `evidence`, so both are recorded.
-- **Merges stay reversible** for the wiki's claims because `wiki-edges.tsv` is
-  in git. Mirrored rows need no undo log: re-extracting rebuilds them.
+- Git preserves `graph/claims.sqlite3`. Re-extraction rebuilds mirrored rows.
 
 ## 9 — serving
 

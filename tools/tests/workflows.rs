@@ -12,7 +12,7 @@ impl Wiki {
     fn new(name: &str) -> Self {
         let root = std::env::temp_dir().join(format!("os-workflow-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("graph/raw")).unwrap();
+        fs::create_dir_all(root.join("graph")).unwrap();
         let core = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
@@ -100,7 +100,7 @@ fn github_issues_seed_close_reopen_and_retry_without_duplicate_proposals() {
 fn incomplete_issue_reads_retain_state_and_graph_without_events() {
     let wiki = Wiki::new("partial");
     wiki.poll(Some(vec![issue("OPEN")]));
-    let before = fs::read(wiki.0.raw().join("github-issues.json")).unwrap();
+    let before = kg::load_raw(&wiki.0, "github-issues").unwrap();
     let mut partial = issue("CLOSED");
     partial["blockedBy"]["pageInfo"] = json!({"hasNextPage":true});
     let failed = wiki.poll(Some(vec![partial]));
@@ -109,23 +109,15 @@ fn incomplete_issue_reads_retain_state_and_graph_without_events() {
     assert!(!failed["warnings"].as_array().unwrap().is_empty());
     let missing = wiki.poll(None);
     assert!(kinds(&missing).is_empty());
+    let after = kg::load_raw(&wiki.0, "github-issues").unwrap();
+    assert_eq!(before, after);
     assert_eq!(
-        before,
-        fs::read(wiki.0.raw().join("github-issues.json")).unwrap()
-    );
-    let after: Value =
-        serde_json::from_slice(&fs::read(wiki.0.raw().join("github-issues.json")).unwrap())
-            .unwrap();
-    let before: Value = serde_json::from_slice(&before).unwrap();
-    assert_eq!(before["nodes"], after["nodes"]);
-    assert_eq!(before["edges"], after["edges"]);
-    assert_eq!(
-        after["nodes"]
-            .as_array()
-            .unwrap()
+        after
+            .nodes
             .iter()
-            .find(|n| n["type"] == "issue")
-            .unwrap()["state"],
+            .find(|n| n.kind == "issue")
+            .unwrap()
+            .state,
         "Open"
     );
 }
@@ -163,8 +155,9 @@ fn github_and_linear_issues_coexist_in_the_validated_work_view() {
         "---\ntitle: Speed\nproject: core\nissue: gh:acme/core/issues/12\n---\n",
     )
     .unwrap();
-    os::sare::extract::pages(&wiki.0, &ont);
-    let fused = fuse::fuse(&wiki.0, &ont);
+    kg::claims::migrate(&wiki.0).unwrap();
+    os::sare::extract::pages(&wiki.0, &ont).unwrap();
+    let fused = fuse::fuse(&wiki.0, &ont).unwrap();
     assert!(fused.rejected.is_empty(), "{:?}", fused.rejected);
     assert!(
         fused
@@ -172,8 +165,9 @@ fn github_and_linear_issues_coexist_in_the_validated_work_view() {
             .values()
             .any(|e| e.src == "speed" && e.rel == "TRACKS" && e.dst == "gh:acme/core/issues/12")
     );
-    fuse::write(&wiki.0, &fused).unwrap();
-    let view = serve::Graph::load(&wiki.0).view_work(Some("octocat"));
+    let view = serve::Graph::load(&wiki.0)
+        .unwrap()
+        .view_work(Some("octocat"));
     assert!(view.contains("## Tickets (2)"));
     assert!(view.contains("acme/core/issues/12"));
     assert!(view.contains("acme/core#20"));

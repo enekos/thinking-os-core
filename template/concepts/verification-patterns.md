@@ -3,9 +3,6 @@ title: Verification and test design patterns
 summary: "risk-based verification with regression proofs, property, metamorphic, differential, model, fuzz, mutation, conformance, compile-fail, concurrency, integration, end-to-end, and performance tests"
 type: concept
 updated: 2026-11-17
-edges:
-  - "APPLIES_TO sutegi"
-  - "APPLIES_TO osagai"
 ---
 
 # Verification and test design patterns

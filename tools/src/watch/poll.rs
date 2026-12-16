@@ -200,7 +200,7 @@ pub fn run(
     warnings.extend(linear_warnings);
     if let Some(mut db) = writer {
         let index = if found.iter().any(|e| e.kind.actionable()) {
-            graph::index(root)
+            graph::index(root).map_err(|e| format!("read project index: {e}"))?
         } else {
             graph::Index::default()
         };

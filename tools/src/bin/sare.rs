@@ -6,21 +6,26 @@ sare — the thinking-os graph pipeline
 
   sare build [pages|local]        extract + fuse + serve (local: pages + git, no network)
   sare extract [all|pages|git|github|github-issues|linear]   (linear joins `all` once os.yaml has a `linear:` key)
+  sare migrate                    import legacy metadata and cached sources into SQLite
+  sare edge list PAGE
+  sare edge add|remove PAGE REL|FIELD TARGET
   sare fuse [--strict]
   sare serve
   sare today [--refresh]          bounded JSON briefing inputs (offline by default)
   sare hop <node> [-d N]
   sare why <node>
   sare retype [page] [--apply]
-  sare viz [--out FILE] [--dot] [--iterations N]
+  sare viz --out FILE [--dot] [--iterations N]
   sare --version
 ";
 
-fn extract_all(paths: &Paths, ont: &Ontology, which: &str) -> i32 {
+fn extract_all(paths: &Paths, ont: &Ontology, which: &str) -> os::kg::store::Result<i32> {
     let order: Vec<&str> = if which == "all" {
         // Linear is opt-in (`linear:` in os.yaml); naming it explicitly always runs it.
         let mut all = vec!["pages", "git", "github"];
-        if paths.github_issues() { all.push("github-issues"); }
+        if paths.github_issues() {
+            all.push("github-issues");
+        }
         if paths.linear().is_some() {
             all.push("linear");
         }
@@ -37,13 +42,17 @@ fn extract_all(paths: &Paths, ont: &Ontology, which: &str) -> i32 {
         let pull = match name {
             "pages" => extract::pages(paths, ont),
             "git" => {
-                let p = extract::git(paths, ont);
+                let p = extract::git(paths, ont)?;
                 repo_ids = p.nodes.iter().map(|n| n.id.clone()).collect();
-                p
+                Ok(p)
             }
             "github" => {
                 if repo_ids.is_empty() {
-                    repo_ids = os::kg::load_raw(paths, "git").nodes.iter().map(|n| n.id.clone()).collect();
+                    repo_ids = os::kg::load_raw(paths, "git")?
+                        .nodes
+                        .iter()
+                        .map(|n| n.id.clone())
+                        .collect();
                 }
                 extract::github(paths, ont, &repo_ids)
             }
@@ -51,15 +60,19 @@ fn extract_all(paths: &Paths, ont: &Ontology, which: &str) -> i32 {
             "linear" => extract::linear(paths, ont),
             other => {
                 eprintln!("sare: unknown extractor: {other}");
-                return 1;
+                return Ok(1);
             }
-        };
+        }?;
         let tail = if pull.problems.is_empty() {
             String::new()
         } else {
             format!("  {} problems", pull.problems.len())
         };
-        println!("{name:8} {:5} nodes  {:5} edges{tail}", pull.nodes.len(), pull.edges.len());
+        println!(
+            "{name:8} {:5} nodes  {:5} edges{tail}",
+            pull.nodes.len(),
+            pull.edges.len()
+        );
         problems.extend(pull.problems);
     }
 
@@ -72,17 +85,24 @@ fn extract_all(paths: &Paths, ont: &Ontology, which: &str) -> i32 {
             println!("  ... {} more", problems.len() - 40);
         }
     }
-    0
+    Ok(0)
 }
 
 fn run_fuse(paths: &Paths, ont: &Ontology, strict: bool, quiet: bool) -> i32 {
-    let fused = fuse::fuse(paths, ont);
-    if let Err(e) = fuse::write(paths, &fused) {
-        eprintln!("sare: cannot write the graph: {e}");
-        return 1;
-    }
+    let fused = match fuse::fuse(paths, ont) {
+        Ok(fused) => fused,
+        Err(e) => {
+            eprintln!("sare: cannot publish graph: {e}");
+            return 1;
+        }
+    };
     if quiet {
-        println!("nodes {}   edges {}   rejected {}", fused.nodes.len(), fused.edges.len(), fused.rejected.len());
+        println!(
+            "nodes {}   edges {}   rejected {}",
+            fused.nodes.len(),
+            fused.edges.len(),
+            fused.rejected.len()
+        );
         return 0;
     }
     fuse::report(ont, &fused, strict)
@@ -104,11 +124,18 @@ fn run_serve(paths: &Paths, ont: &Ontology) -> i32 {
 }
 
 fn main() {
+    if let Err(e) = run() {
+        eprintln!("sare: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> os::kg::store::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first().cloned().unwrap_or_default();
     if matches!(command.as_str(), "--version" | "-V") {
         println!("sare {}", env!("CARGO_PKG_VERSION"));
-        return;
+        return Ok(());
     }
     let mut positional: Vec<String> = Vec::new();
     let mut i = 1;
@@ -134,19 +161,26 @@ fn main() {
     let paths = Paths::resolve(value("--root").as_deref());
     if command == "today" {
         if flag("--refresh") {
-            let result = std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| {
-                os::kg::run_capture(
-                    std::process::Command::new(exe).args(["build", "--root"]).arg(&paths.root),
-                    std::time::Duration::from_secs(600),
-                )
-            });
+            let result = std::env::current_exe()
+                .map_err(|e| e.to_string())
+                .and_then(|exe| {
+                    os::kg::run_capture(
+                        std::process::Command::new(exe)
+                            .args(["build", "--root"])
+                            .arg(&paths.root),
+                        std::time::Duration::from_secs(600),
+                    )
+                });
             match result {
                 Ok(log) => eprint!("{log}"),
-                Err(error) => { eprintln!("sare today: refresh failed: {error}"); std::process::exit(1); }
+                Err(error) => {
+                    eprintln!("sare today: refresh failed: {error}");
+                    std::process::exit(1);
+                }
             }
         }
         println!("{}", os::sare::today::collect(&paths));
-        return;
+        return Ok(());
     }
     let ont = match Ontology::load(&paths.ontology()) {
         Ok(o) => o,
@@ -157,6 +191,14 @@ fn main() {
     };
 
     let code = match command.as_str() {
+        "migrate" => {
+            os::kg::claims::migrate(&paths)?;
+            0
+        }
+        "edge" => {
+            os::kg::claims::edit(&paths, &ont, &positional)?;
+            0
+        }
         "build" => {
             let which = positional.first().map(String::as_str).unwrap_or("all");
             let which = match which {
@@ -164,7 +206,7 @@ fn main() {
                 "local" => "local",
                 _ => "all",
             };
-            let mut code = extract_all(&paths, &ont, which);
+            let mut code = extract_all(&paths, &ont, which)?;
             if code == 0 {
                 code = run_fuse(&paths, &ont, false, false);
             }
@@ -175,7 +217,7 @@ fn main() {
         }
         "extract" => {
             let which = positional.first().map(String::as_str).unwrap_or("all");
-            extract_all(&paths, &ont, which)
+            extract_all(&paths, &ont, which)?
         }
         "fuse" => run_fuse(&paths, &ont, flag("--strict"), flag("--quiet")),
         "serve" => run_serve(&paths, &ont),
@@ -185,22 +227,24 @@ fn main() {
                 std::process::exit(1);
             };
             let depth = value("-d").and_then(|d| d.parse().ok()).unwrap_or(2);
-            serve::Graph::load(&paths).hop(node, depth)
+            serve::Graph::load(&paths)?.hop(node, depth)
         }
         "why" => {
             let Some(node) = positional.first() else {
                 eprintln!("sare: why needs a node id");
                 std::process::exit(1);
             };
-            serve::Graph::load(&paths).why(node)
+            serve::Graph::load(&paths)?.why(node)
         }
         "viz" => {
-            let iterations = value("--iterations").and_then(|n| n.parse().ok()).unwrap_or(260);
+            let iterations = value("--iterations")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(260);
             viz::run(&paths, value("--out").as_deref(), flag("--dot"), iterations)
         }
         "retype" => {
             let only = positional.first().map(|s| os::kg::slug(s));
-            retype::run(&paths, &ont, only.as_deref(), flag("--apply"))
+            retype::run(&paths, &ont, only.as_deref(), flag("--apply"))?
         }
         "help" | "--help" | "-h" | "" => {
             print!("{USAGE}");

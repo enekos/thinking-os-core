@@ -3,8 +3,6 @@ title: TypeScript architecture patterns
 summary: "TS backend + frontend defaults: feature modules, inward dependencies, use cases built in factories, ports with in-memory fakes, parse-at-the-edge, strict tsconfig, Svelte 5 on osagai; plus the mistakes agents make"
 type: concept
 updated: 2026-11-17
-edges:
-  - "APPLIES_TO osagai"
 ---
 
 # TypeScript architecture patterns

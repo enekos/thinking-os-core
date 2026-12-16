@@ -2,7 +2,6 @@ use crate::kg::{self, Edge, Node, Ontology, Paths};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::OnceLock;
 
 pub struct Pull {
     pub nodes: Vec<Node>,
@@ -14,20 +13,16 @@ fn re_of(pattern: &'static str) -> Regex {
     Regex::new(pattern).unwrap()
 }
 
-fn edge_line() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| re_of(r"^([A-Z_]+)\s+(.+)$"))
-}
-
 // ---------------------------------------------------------------- pages
 
-pub fn pages(paths: &Paths, ont: &Ontology) -> Pull {
+pub fn pages(paths: &Paths, ont: &Ontology) -> kg::store::Result<Pull> {
     let mut nodes = Vec::new();
     let mut edges: Vec<Edge> = Vec::new();
     let mut problems = Vec::new();
 
+    let claims = kg::claims::Claims::for_extraction(paths)?;
     for (nid, ntype, path) in kg::wiki_pages(&paths.root) {
-        let fm = kg::frontmatter(&path);
+        let fm = claims.page(paths, &path)?;
         let rel_path = paths.rel(&path);
         let id = ont.canon(&nid);
         let mut node = Node::new(&id, &ntype);
@@ -62,14 +57,15 @@ pub fn pages(paths: &Paths, ont: &Ontology) -> Pull {
         let updated = node.updated.clone();
         nodes.push(node);
 
-        for raw in fm.list("edges") {
-            let raw = raw.trim().to_string();
-            let Some(m) = edge_line().captures(&raw) else {
-                problems.push(format!("{rel_path}: unparseable edge '{raw}'"));
-                continue;
+        for (rel, raw_target) in claims.edges(&rel_path) {
+            let target = if ["gh:", "lin:", "svc:", "commit:", "path:", "local:"]
+                .iter()
+                .any(|prefix| raw_target.starts_with(prefix))
+            {
+                raw_target.to_string()
+            } else {
+                kg::slug(raw_target)
             };
-            let rel = m.get(1).unwrap().as_str();
-            let target = kg::slug(m.get(2).unwrap().as_str());
             if !ont.has_relation(rel) {
                 problems.push(format!("{rel_path}: unknown relation {rel}"));
                 continue;
@@ -79,7 +75,9 @@ pub fn pages(paths: &Paths, ont: &Ontology) -> Pull {
                 continue;
             }
             if rel == "EXEMPLIFIES" {
-                problems.push(format!("{rel_path}: EXEMPLIFIES is earned through an exemplar: block, never declared"));
+                problems.push(format!(
+                    "{rel_path}: EXEMPLIFIES is earned through a nomination, never declared"
+                ));
                 continue;
             }
             edges.push(Edge::new(&id, rel, &ont.canon(&target), &updated, "page", 1.0, &rel_path));
@@ -143,8 +141,12 @@ pub fn pages(paths: &Paths, ont: &Ontology) -> Pull {
             }
         }
     }
-    let _ = kg::dump_raw(paths, "pages", &nodes, &edges);
-    Pull { nodes, edges, problems }
+    kg::dump_raw(paths, "pages", &nodes, &edges)?;
+    Ok(Pull {
+        nodes,
+        edges,
+        problems,
+    })
 }
 
 // ---------------------------------------------------------------- git
@@ -251,8 +253,6 @@ fn judge(candidate: &Candidate, default_ref: Option<&str>, max_paths: usize) -> 
     Ok(())
 }
 
-pub const EXEMPLAR_COLS: [&str; 3] = ["id", "project", "reason"];
-
 fn passing_test(fm: &kg::Front) -> bool {
     fm.text("status") == "passed"
         && fm.text("exit_code") == "0"
@@ -342,7 +342,7 @@ fn add_commit(
     Some(cid)
 }
 
-pub fn git(paths: &Paths, ont: &Ontology) -> Pull {
+pub fn git(paths: &Paths, ont: &Ontology) -> kg::store::Result<Pull> {
     let mut nodes = Vec::new();
     let mut memory_nodes: BTreeMap<String, Node> = BTreeMap::new();
     let mut edges = Vec::new();
@@ -352,22 +352,28 @@ pub fn git(paths: &Paths, ont: &Ontology) -> Pull {
     let paren = re_of(r"\s*\(.*\)$");
     let remote_re = re_of(r"[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?$");
     let home = std::env::var("HOME").unwrap_or_default();
-    let wiki = kg::wiki_pages(&paths.root);
+    let claims = kg::claims::Claims::for_extraction(paths)?;
+    let wiki = kg::wiki_pages(&paths.root)
+        .into_iter()
+        .map(|(id, kind, path)| {
+            let fm = claims.page(paths, &path)?;
+            Ok((id, kind, path, fm))
+        })
+        .collect::<kg::store::Result<Vec<_>>>()?;
     let task_projects: HashMap<String, String> = wiki
         .iter()
-        .filter(|(_, kind, _)| kind == "task")
-        .map(|(id, _, path)| (id.clone(), kg::slug(&kg::frontmatter(path).text("project"))))
+        .filter(|(_, kind, _, _)| kind == "task")
+        .map(|(id, _, _, fm)| (id.clone(), kg::slug(&fm.text("project"))))
         .collect();
     let code_memory = ont.nodes.contains_key("commit")
         && ont.nodes.contains_key("path")
         && ont.has_relation("CONTAINS")
         && ont.has_relation("TOUCHES");
 
-    for (nid, ntype, path) in &wiki {
+    for (nid, ntype, _, fm) in &wiki {
         if ntype != "project" {
             continue;
         }
-        let fm = kg::frontmatter(path);
         let history = match fm.text("history") {
             raw if raw.is_empty() => DEFAULT_HISTORY,
             raw => match raw.parse::<usize>() {
@@ -439,11 +445,10 @@ pub fn git(paths: &Paths, ont: &Ontology) -> Pull {
             if !code_memory {
                 continue;
             }
-            for (tid, kind, task_path) in &wiki {
+            for (tid, kind, task_path, task_fm) in &wiki {
                 if kind != "task" || task_projects.get(tid).is_none_or(|project| project != nid) {
                     continue;
                 }
-                let task_fm = kg::frontmatter(task_path);
                 for revision in task_fm.list("commits") {
                     references.push(CommitRef {
                         revision,
@@ -456,11 +461,10 @@ pub fn git(paths: &Paths, ont: &Ontology) -> Pull {
                     });
                 }
             }
-            for (test_id, kind, test_path) in &wiki {
+            for (test_id, kind, test_path, test_fm) in &wiki {
                 if kind != "test" {
                     continue;
                 }
-                let test_fm = kg::frontmatter(test_path);
                 let task = kg::slug(&test_fm.text("task"));
                 if task_projects.get(&task).is_none_or(|project| project != nid) {
                     continue;
@@ -472,7 +476,7 @@ pub fn git(paths: &Paths, ont: &Ontology) -> Pull {
                     evidence: paths.rel(test_path),
                     since: test_fm.text("ran_at"),
                     test: true,
-                    passing: passing_test(&test_fm),
+                    passing: passing_test(test_fm),
                 });
             }
             let mut implemented: HashMap<String, Vec<String>> = HashMap::new();
@@ -516,12 +520,11 @@ pub fn git(paths: &Paths, ont: &Ontology) -> Pull {
                 continue;
             }
             let default_ref = default_branch(&abs);
-            for (tid, kind, task_path) in &wiki {
+            for (tid, kind, task_path, task_fm) in &wiki {
                 if kind != "task" || task_projects.get(tid).is_none_or(|project| project != nid) {
                     continue;
                 }
-                let task_fm = kg::frontmatter(task_path);
-                let Some(nominated) = nomination(&task_fm) else {
+                let Some(nominated) = nomination(task_fm) else {
                     continue;
                 };
                 let task_id = ont.canon(tid);
@@ -562,26 +565,36 @@ pub fn git(paths: &Paths, ont: &Ontology) -> Pull {
     }
 
     if ont.has_relation("EXEMPLIFIES") {
-        for (tid, kind, task_path) in &wiki {
+        for (tid, kind, _, task_fm) in &wiki {
             let task_id = ont.canon(tid);
-            if kind == "task" && !verdicts.contains_key(&task_id) && nomination(&kg::frontmatter(task_path)).is_some() {
+            if kind == "task" && !verdicts.contains_key(&task_id) && nomination(task_fm).is_some() {
                 let project = task_projects.get(tid).cloned().unwrap_or_default();
                 verdicts.insert(task_id, (project, Err("its project has no reachable repository".into())));
             }
         }
     }
-    let mut refusals: Vec<Vec<String>> = Vec::new();
+    let mut refusals = Vec::new();
     for (task_id, (project, verdict)) in &verdicts {
         if let Err(reason) = verdict {
             problems.push(format!("{task_id}: exemplar held back — {reason}"));
-            refusals.push(vec![task_id.clone(), project.clone(), reason.clone()]);
+            refusals.push((task_id.clone(), project.clone(), reason.clone()));
         }
     }
-    let _ = kg::write_tsv(&paths.raw().join("exemplars.tsv"), &EXEMPLAR_COLS, &refusals);
 
     nodes.extend(memory_nodes.into_values());
-    let _ = kg::dump_raw(paths, "git", &nodes, &edges);
-    Pull { nodes, edges, problems }
+    kg::store::replace_source(
+        paths,
+        "git",
+        &crate::clock::stamp(),
+        &nodes,
+        &edges,
+        &refusals,
+    )?;
+    Ok(Pull {
+        nodes,
+        edges,
+        problems,
+    })
 }
 
 // ---------------------------------------------------------------- helpers
@@ -720,30 +733,44 @@ pub fn linear_graph(data: &[Value], me: Option<&str>, ont: &Ontology) -> (Vec<No
     (nodes, edges)
 }
 
-pub fn linear(paths: &Paths, ont: &Ontology) -> Pull {
+pub fn linear(paths: &Paths, ont: &Ontology) -> kg::store::Result<Pull> {
     let since = crate::clock::days_ago(LINEAR_WINDOW_DAYS);
-    let pull = match crate::watch::linear::fetch(&since) {
-        Ok(pull) => pull,
-        Err(e) => {
-            return Pull {
-                nodes: Vec::new(),
-                edges: Vec::new(),
-                problems: vec![format!("linear: {e} — is $LINEAR_API_KEY set, or `linear auth login` current?")],
-            };
+    match crate::watch::linear::fetch(&since) {
+        Ok(pull) if pull.complete => {
+            let (nodes, edges) = linear_graph(&pull.nodes, paths.me().as_deref(), ont);
+            kg::dump_raw(paths, "linear", &nodes, &edges)?;
+            Ok(Pull {
+                nodes,
+                edges,
+                problems: vec![],
+            })
         }
-    };
-    let mut problems: Vec<String> = Vec::new();
-    if !pull.complete {
-        problems.push("linear: pagination stopped early".into());
+        Ok(_) => retained(
+            paths,
+            "linear",
+            vec!["linear: pagination stopped early".into()],
+        ),
+        Err(e) => retained(paths, "linear", vec![format!("linear: {e}")]),
     }
-    let (nodes, edges) = linear_graph(&pull.nodes, paths.me().as_deref(), ont);
-    let _ = kg::dump_raw(paths, "linear", &nodes, &edges);
-    Pull { nodes, edges, problems }
+}
+
+pub(crate) fn retained(
+    paths: &Paths,
+    name: &str,
+    mut problems: Vec<String>,
+) -> kg::store::Result<Pull> {
+    let previous = kg::load_raw(paths, name)?;
+    problems.push(format!("{name}: incomplete read, kept previous snapshot"));
+    Ok(Pull {
+        nodes: previous.nodes,
+        edges: previous.edges,
+        problems,
+    })
 }
 
 const PR_FIELDS: &str = "number,title,state,isDraft,url,updatedAt,headRefName,baseRefName,author,reviewRequests,statusCheckRollup";
 
-fn repos_of_interest(known: &[String]) -> Vec<String> {
+fn repos_of_interest(known: &[String], problems: &mut Vec<String>) -> Vec<String> {
     let mut repos: HashSet<String> = known.iter().filter(|r| r.starts_with("gh:")).cloned().collect();
     let rows = kg::run(
         &["gh", "search", "prs", "--author=@me", "--state=open", "--limit=100", "--json", "repository"],
@@ -758,20 +785,22 @@ fn repos_of_interest(known: &[String]) -> Vec<String> {
                 repos.insert(format!("gh:{name}"));
             }
         }
+    } else {
+        problems.push("github: cannot list repositories".into());
     }
     let mut out: Vec<String> = repos.into_iter().collect();
     out.sort();
     out
 }
 
-pub fn github(paths: &Paths, ont: &Ontology, known_repos: &[String]) -> Pull {
+pub fn github(paths: &Paths, ont: &Ontology, known_repos: &[String]) -> kg::store::Result<Pull> {
     let mut nodes: Vec<Node> = Vec::new();
     let mut edges: Vec<Edge> = Vec::new();
     let mut problems: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let non_alnum = re_of(r"[^a-z0-9]+");
 
-    for rid in repos_of_interest(known_repos) {
+    for rid in repos_of_interest(known_repos, &mut problems) {
         let nwo = rid[3..].to_string();
         let Some(out) = kg::run(
             &["gh", "pr", "list", "--repo", &nwo, "--state", "open", "--limit", "60", "--json", PR_FIELDS],
@@ -887,6 +916,13 @@ pub fn github(paths: &Paths, ont: &Ontology, known_repos: &[String]) -> Pull {
             }
         }
     }
-    let _ = kg::dump_raw(paths, "github", &nodes, &edges);
-    Pull { nodes, edges, problems }
+    if !problems.is_empty() {
+        return retained(paths, "github", problems);
+    }
+    kg::dump_raw(paths, "github", &nodes, &edges)?;
+    Ok(Pull {
+        nodes,
+        edges,
+        problems,
+    })
 }

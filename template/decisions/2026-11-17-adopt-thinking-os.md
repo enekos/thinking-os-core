@@ -4,9 +4,6 @@ summary: "run personal project knowledge as an LLM-kept typed graph instead of l
 type: decision
 status: accepted
 updated: 2026-11-17
-edges:
-  - "DECIDES example-project"
-  - "AFFECTS llm-wiki"
 ---
 
 # adopt thinking-os — 2026-11-17
@@ -22,7 +19,7 @@ without opening three tools.
 **Alternatives.** A notes app (no typed edges, no git/GitHub join); a database
 (not diffable, not greppable, not markdown).
 
-**Consequences.** Every new page needs a `summary:` and typed `edges:`. Views
+**Consequences.** Every new page needs a `summary:` and typed relationships. Views
 are generated — never edited. Decisions like this one are immutable; a change
 of mind is a new decision that `SUPERSEDES` it.
 

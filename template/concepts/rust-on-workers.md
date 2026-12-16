@@ -3,10 +3,6 @@ title: Rust on Cloudflare Workers
 summary: "how Rust runs on Workers: workers-rs + worker-build over wasm-bindgen, or a raw Wasm ABI driven from a JS Worker"
 type: concept
 updated: 2026-11-17
-sources:
-  - sources/2026-11-14-cloudflare-workers-rust.md
-edges:
-  - "EVIDENCED_BY 2026-11-14-cloudflare-workers-rust"
 ---
 
 # Rust on Cloudflare Workers

@@ -66,9 +66,8 @@ case '$tool' in
     case "\${1:-}" in
       build)
         mkdir -p "\$root/graph/views"
-        printf 'node\\n' > "\$root/graph/nodes.tsv"
-        : > "\$root/graph/wiki-nodes.tsv"
-        : > "\$root/graph/wiki-edges.tsv"
+        : > "\$root/graph/graph.sqlite3"
+        : > "\$root/graph/graph.sqlite3-journal"
         ;;
       fuse) printf 'nodes 1 edges 0 rejected 0\\n' ;;
       serve) mkdir -p "\$root/graph/views" ;;
@@ -138,6 +137,10 @@ assert_file "$TEST_HOME/config/install.conf"
 check_event_files() {
   for suffix in '' -journal -shm -wal .lock; do
     git -C "$TEST_HOME/wiki" check-ignore -q "graph/events.sqlite3$suffix" || fail "unignored SQLite file $suffix"
+  done
+  git -C "$TEST_HOME/wiki" ls-files --error-unmatch graph/claims.sqlite3 >/dev/null || fail "missing tracked claims"
+  for suffix in '' -journal -shm -wal .lock; do
+    git -C "$TEST_HOME/wiki" check-ignore -q "graph/graph.sqlite3$suffix" || fail "unignored graph file $suffix"
   done
   [ -z "$(git -C "$TEST_HOME/wiki" ls-files 'graph/events.sqlite3*')" ] || fail 'SQLite files tracked'
 }

@@ -3,10 +3,6 @@ title: Query system design (pull-based incremental compilation)
 summary: "pull-based incremental compute engines (Krabby vs Salsa): tasks, queries, caching, 3-tier cycle detection"
 type: concept
 updated: 2026-11-17
-sources:
-  - sources/2026-08-05-krabby-query-system-design.md
-edges:
-  - "EVIDENCED_BY 2026-08-05-krabby-query-system-design"
 ---
 
 # Query system design (pull-based incremental compilation)

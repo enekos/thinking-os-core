@@ -1,19 +1,16 @@
-# graph: per-source extraction output and the full fused graph. Most of
-# nodes.tsv/edges.tsv mirrors GitHub, which keeps its own history, and it churns
-# on every build. `sare build` regenerates both; the wiki's own claims are
-# tracked in graph/wiki-{nodes,edges}.tsv.
-graph/raw/
-graph/nodes.tsv
-graph/edges.tsv
+# SQLite source snapshots and publications are local. Commit claims.sqlite3 only.
+/graph/graph.sqlite3
+/graph/*.sqlite3-*
+/graph/*.sqlite3.lock
+/graph/raw/
+/graph/*.tsv
 
-# the static visualisation — rewritten on every `sare viz`. Rebuild, don't diff.
+# Ignore legacy visualization exports.
 graph/views/graph.html
 graph/views/graph.dot
 
 # Private event history, journals and the poll lock. Back up SQLite separately.
 /graph/events.sqlite3
-/graph/events.sqlite3-*
-/graph/events.sqlite3.lock
 
 # Watcher runtime files and retired local snapshot.
 scripts/*.log

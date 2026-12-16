@@ -20,7 +20,7 @@ that is the only installation path that needs Rust.
 | `zaindu` | `src/watch/` | poll GitHub and Linear, commit to SQLite, deliver proposals |
 | `ikusi` | `src/ikusi/` | the viewer on `127.0.0.1:4747` |
 
-The library crate is `os`: `kg` (ontology, frontmatter, TSV, Node/Edge),
+The library crate is `os`: `kg` (ontology, frontmatter, SQLite, Node/Edge),
 `sare`, `watch`, `ikusi`. One third-party dependency crossed the line for
 `ikusi`: `sutegi`, a public git dependency pinned to a tag, core only
 (`default-features = false`) — no ORM, no async runtime. The first build needs
