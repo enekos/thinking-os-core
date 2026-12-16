@@ -11,7 +11,7 @@ pub(super) struct PullData {
     pub(super) patch: Load<String>,
     pub(super) reviews: Load<Vec<Thread>>,
     pub(super) bodies: Load<Vec<ReviewBody>>,
-    pub(super) checks: Load<Vec<Check>>,
+    pub(super) checks: Load<Report>,
     pub(super) timeline: Option<Load<History>>,
 }
 

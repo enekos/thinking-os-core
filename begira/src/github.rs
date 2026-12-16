@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 pub(crate) mod checks;
+pub(crate) mod merge;
 pub(crate) mod reviews;
 pub(crate) mod timeline;
 use serde_json::{Value, json};

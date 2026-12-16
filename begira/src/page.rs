@@ -139,6 +139,8 @@ pub(crate) struct Reviews<'a> {
 #[derive(Debug, Default)]
 pub(crate) struct Page {
     pub(crate) header: Row,
+    /// Merge and CI controls sit between the PR summary and the description.
+    pub(crate) summary_end: usize,
     pub(crate) rows: Vec<Row>,
     pub(crate) actions: std::collections::HashMap<usize, Click>,
     pub(crate) files: Vec<FileChange>,
@@ -159,6 +161,14 @@ impl Page {
         .copied()
     }
 
+    pub(crate) fn review_top(&self, target: ReviewTarget) -> Option<usize> {
+        // Only inline comments need the preceding line of code.
+        self.review_row(target).map(|row| match target {
+            ReviewTarget::Body(_) => row,
+            ReviewTarget::Thread(_) => row.saturating_sub(1),
+        })
+    }
+
     pub(crate) fn build(
         width: u16,
         pr: &Pr,
@@ -171,47 +181,12 @@ impl Page {
             width,
             ..Self::default()
         };
-        let width = usize::from(width);
-        let mut header = Line::from(vec![
-            Span::styled(
-                format!(" #{} ↗ ", pr.number),
-                Style::new().fg(BG).bg(BLUE).bold(),
-            ),
-            format!("  {}", pr.repo).fg(INK).bold(),
-        ]);
+        page.header = Self::identity(usize::from(width), pr, details);
         if let Load::Ready(info) = details {
-            let (state, color) = if info.merged {
-                ("Merged", VIOLET)
-            } else if info.state == "closed" {
-                ("Closed", RED)
-            } else if info.draft {
-                ("Draft", MUTED)
-            } else {
-                ("Open", GREEN)
-            };
-            let plus = format!("+{}", info.additions);
-            let minus = format!("−{}", info.deletions);
-            let gap = width.saturating_sub(header.width() + state.len() + 2);
-            let stats_width = plus.width() + minus.width() + 3;
-            if gap >= stats_width + 3 {
-                header.push_span(" ".repeat(gap - stats_width));
-                header.push_span(plus.fg(GREEN));
-                header.push_span(" ");
-                header.push_span(minus.fg(RED));
-                header.push_span("  ");
-            } else if gap > 0 {
-                header.push_span(" ".repeat(gap));
-            }
-            if gap > 0 {
-                header.push_span(format!(" {state} ").fg(BG).bg(color).bold());
-            } else {
-                page.rows.push(Line::from(state.fg(color).bold()));
-            }
             page.summary(info, diagrams);
         } else {
             page.message(details, "Loading pull request…");
         }
-        page.header = header;
         page.review_bodies(&feedback);
         page.changes = page.rows.len();
         let mut section = Line::from("Changes".fg(INK).bold());
@@ -258,16 +233,79 @@ impl Page {
         self.rows.push(Line::default());
     }
 
+    fn identity(width: usize, pr: &Pr, details: &Load<Details>) -> Row {
+        let chip = if width >= 19 {
+            format!(" #{} ↗ ", pr.number)
+        } else {
+            format!("#{}", pr.number)
+        };
+        let mut line = Line::from(chip.fg(BG).bg(BLUE).bold());
+        let Load::Ready(info) = details else {
+            line.push_span(format!("  {}", pr.repo).fg(MUTED));
+            return line;
+        };
+        let (state, color) = if info.merged {
+            ("Merged", VIOLET)
+        } else if info.state == "closed" {
+            ("Closed", RED)
+        } else if info.draft {
+            ("Draft", GOLD)
+        } else {
+            ("Open", BLUE)
+        };
+        let badge = format!(" {state} ").fg(BG).bg(color).bold();
+        let repo_room = width.saturating_sub(line.width() + badge.width() + 3);
+        if repo_room > 1 {
+            line.push_span("  ");
+            line.push_span(fit(&pr.repo, repo_room).fg(INK));
+        }
+        let room = width.saturating_sub(line.width() + badge.width());
+        let plus = format!("+{}", info.additions);
+        let minus = format!("−{}", info.deletions);
+        let files = format!(
+            "{} file{}  ",
+            info.changed_files,
+            if info.changed_files == 1 { "" } else { "s" }
+        );
+        let stats = plus.width() + minus.width() + 3;
+        if room >= stats + 2 {
+            let gap = room - stats;
+            if gap >= files.len() + 2 {
+                line.push_span(" ".repeat(gap - files.len()));
+                line.push_span(files.fg(MUTED));
+            } else {
+                line.push_span(" ".repeat(gap));
+            }
+            line.push_span(plus.fg(GREEN));
+            line.push_span(" ");
+            line.push_span(minus.fg(RED));
+            line.push_span("  ");
+        } else {
+            line.push_span(" ".repeat(room));
+        }
+        if line.width() + badge.width() <= width {
+            line.push_span(badge);
+        }
+        line
+    }
+
     fn summary(&mut self, info: &Details, diagrams: &mut Diagrams) {
         self.wrap(Line::from(clean(&info.title).fg(INK).bold()));
         let author = info.user.as_ref().map_or("ghost", |u| u.login.as_str());
-        self.wrap(Line::from(vec![
-            format!("@{}", clean(author)).fg(BLUE),
+        let mut branches = Line::from(vec![
+            format!("@{}", clean(author)).fg(BLUE).bold(),
             "  ·  ".fg(MUTED),
-            clean(&info.head.name).fg(MUTED),
+            clean(&info.head.name).fg(INK),
             " → ".fg(MUTED),
-            clean(&info.base.name).fg(INK),
-        ]));
+            clean(&info.base.name).fg(VIOLET).bold(),
+        ]);
+        if let Some(sha) = info.head.sha.as_deref().and_then(|s| s.get(..8))
+            && branches.width() + sha.len() + 2 <= usize::from(self.width)
+        {
+            branches.push_span(" ".repeat(usize::from(self.width) - branches.width() - sha.len()));
+            branches.push_span(clean(sha).fg(MUTED));
+        }
+        self.wrap(branches);
         let first_label = self.rows.len();
         let mut labels = Line::default();
         for label in &info.labels {
@@ -284,6 +322,7 @@ impl Page {
         for row in first_label..self.rows.len() {
             self.actions.insert(row, Click::Key(KeyCode::Char('l')));
         }
+        self.summary_end = self.rows.len();
         self.rows.push(Line::default());
         let body = info.body.as_deref().unwrap_or("").trim();
         if body.is_empty() {

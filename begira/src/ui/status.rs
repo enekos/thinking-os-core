@@ -1,5 +1,5 @@
 use super::{App, Click, KeyCode, Load, Overlay};
-use crate::github::checks::{Check, State};
+use crate::github::checks::{Check, Report, State};
 use crate::github::reviews::ThreadAction;
 use crate::page::{BLUE, GOLD, GREEN, INK, MUTED, PANEL, RED, ReviewTarget, clean};
 use ratatui::style::{Color, Stylize};
@@ -20,11 +20,21 @@ fn state_label(state: State) -> (&'static str, Color) {
     }
 }
 
-fn ci_label(checks: &Load<Vec<Check>>, width: u16) -> Span<'static> {
+impl Load<Report> {
+    pub(super) fn items(&self) -> &[Check] {
+        match self {
+            Self::Ready(report) => &report.checks,
+            _ => &[],
+        }
+    }
+}
+
+fn ci_label(checks: &Load<Report>, width: u16) -> Span<'static> {
     match checks {
         Load::Loading(_) => "CI …".fg(MUTED),
         Load::Error(_) => "CI unavailable".fg(RED),
-        Load::Ready(checks) => {
+        Load::Ready(report) => {
+            let checks = &report.checks;
             let Some(first) = checks.first() else {
                 return "CI · No runs".fg(MUTED);
             };
@@ -58,6 +68,9 @@ impl App {
             Load::Loading(_) => "PR reviews …".fg(MUTED),
             Load::Error(_) => "PR reviews unavailable".fg(RED),
             Load::Ready(_) => match count {
+                0 if matches!(&self.data.checks, Load::Ready(report) if report.merge.approved()) => {
+                    "✓ Approved".fg(GREEN)
+                }
                 0 => "No reviews".fg(MUTED),
                 1 => "1 PR review".fg(BLUE),
                 _ => format!("{count} PR reviews").fg(BLUE),
@@ -120,7 +133,7 @@ impl App {
         let space = width.saturating_sub(line.width() + 2);
         frame.render_widget(line, bar);
         if matches!(self.overlay, Overlay::None)
-            && let Some(hint) = ["c reviews  t timeline  i checks", "t timeline"]
+            && let Some(hint) = ["t timeline  i checks", "t timeline"]
                 .into_iter()
                 .find(|h| h.len() <= space)
         {
@@ -165,8 +178,8 @@ impl App {
             self.expanded = expand;
             self.page.width = 0;
         }
-        if let Some(row) = self.page.review_row(target) {
-            self.top = row.saturating_sub(1);
+        if let Some(top) = self.page.review_top(target) {
+            self.top = top;
         }
         self.pending_review = None;
         self.review_focus = Some(target);
@@ -307,14 +320,19 @@ impl App {
             match &self.data.checks {
                 Load::Loading(_) => lines.push("Loading checks…".fg(MUTED).into()),
                 Load::Error(e) => lines.push(clean(e).fg(RED).into()),
-                Load::Ready(list) if list.is_empty() => {
+                Load::Ready(report) if report.checks.is_empty() => {
                     lines.push("No checks reported on the latest commit.".fg(MUTED).into())
                 }
-                Load::Ready(list) => {
-                    for (n, check) in list.iter().enumerate().skip(offset).take(slots) {
+                Load::Ready(report) => {
+                    for (n, check) in report.checks.iter().enumerate().skip(offset).take(slots) {
                         let (label, color) = state_label(check.state);
                         let item = Line::from(vec![
                             format!(" {label:<12} ").fg(color),
+                            if check.required {
+                                "Required  ".fg(GOLD)
+                            } else {
+                                "".fg(MUTED)
+                            },
                             clean(&check.name).fg(INK),
                         ]);
                         lines.push(if selected == n { item.bg(PANEL) } else { item });

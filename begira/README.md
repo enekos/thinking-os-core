@@ -1,10 +1,11 @@
 # Begira
 
 Read a GitHub pull request beside a conversation or in a terminal of its own.
-The title, author, branches, labels and Markdown description flow into a
-unified diff. Click the PR number in the top bar or press `o` to open the
-current PR on GitHub in your default browser. Press `f` or click a file
-heading to see changed paths with per-file totals.
+The header groups the title, author, branches and labels above the merge
+status, CI and reviews. As you scroll into the description and diff, the
+status and actions stay visible. Click the PR number or press `o` to open
+the current PR on GitHub. Press `f` or click a file heading to see changed
+paths with per-file totals.
 
 Click the CI or review counts, labels, diagrams and shortcut labels to open
 their controls. Click a file, review or timeline row to open it. Click
@@ -31,8 +32,8 @@ a terminal pane to use keyboard and mouse controls.
 For real PRs, Begira reads
 GitHub metadata, reviews, CI and patch data independently through your
 `gh` account. Opening a PR never changes it. Begira asks for confirmation
-before sending review requests, resolving or reopening threads, or publishing
-approvals, labels or description changes.
+before merging, sending review requests, resolving or reopening threads, or
+publishing approvals, labels or description changes.
 
 | Key | Action |
 | --- | --- |
@@ -41,6 +42,7 @@ approvals, labels or description changes.
 | `g` / `G` | Jump to the start or end |
 | `d` | Jump between description and diff |
 | `o` or click the PR number | Open this PR in the browser |
+| `M` | Merge the current PR or see what is blocking it |
 | `m` | Expand a Mermaid diagram in the description or draft preview |
 | `f` | Pick a file with arrows or `j` / `k`, then Enter |
 | `n` / `p` | Next or previous file |
@@ -148,6 +150,24 @@ Begira reads up to 100 comments per thread and flags any remaining replies.
 GitHub responses are limited to 2 MiB of metadata, 8 MiB each for review bodies,
 threads, checks and patch data, and 40,000 rows before the diff is cut off. If GitHub
 refuses a large diff, the review threads are still available.
+
+## Merge a PR
+
+Click the merge status or press **M** in the reader. **Mergeable** means
+GitHub allows a direct merge. Begira shows a warning when optional checks
+are still running or have failed. **Merge blocked** gives a reason, such as
+conflicts, missing approvals or a failed required check. Press **M** for
+the full explanation in a narrow pane, **i** for individual checks or **o**
+for branch rules and merge queues on GitHub. If the status is unknown or
+cached, press **r** to refresh.
+
+For a mergeable PR, verify the target branch and commit. Begira starts
+with GitHub’s preferred method when available. Press **Tab**, use the
+left and right arrows or click the method to cycle through squash, merge
+commit and rebase where supported. **Esc** cancels. Only **y** or a click
+on **y Merge** confirms. Begira rechecks eligibility and the target
+branch, then asks GitHub to merge that exact head commit. A push or a
+new blocker stops the merge. The demo only changes its local preview.
 
 ## Approve a PR
 
