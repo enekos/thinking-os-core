@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build one complete thinking-os-core release bundle from already-built binaries.
+# Package the core installer and standalone Begira from already-built binaries.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -45,15 +45,13 @@ fi
 
 PACKAGE="thinking-os-core-$VERSION-$TARGET"
 mkdir -p "$OUT"
-STAGING="$OUT/$PACKAGE"
-ARCHIVE="$OUT/$PACKAGE.tar.gz"
-case "$STAGING" in
-  "$OUT"/thinking-os-core-*) ;;
-  *) printf 'build-release.sh: unsafe staging path %s\n' "$STAGING" >&2; exit 1 ;;
-esac
-rm -rf "$STAGING"
+work="$(mktemp -d "$OUT/.build.XXXXXXXX")"
+trap 'rm -rf "$work"' EXIT
+STAGING="$work/$PACKAGE"
 mkdir -p "$STAGING/bin"
 
+begira="$ROOT/begira/target/release/begira"
+[ -x "$begira" ] || { printf 'build-release.sh: missing begira; make build-begira\n' >&2; exit 1; }
 for tool in sare zaindu ikusi; do
   binary="$ROOT/tools/target/release/$tool"
   [ -x "$binary" ] || { printf 'build-release.sh: missing %s; cargo build --release --locked --manifest-path tools/Cargo.toml\n' "$binary" >&2; exit 1; }
@@ -72,10 +70,21 @@ printf '%s\n' "$TARGET" > "$STAGING/TARGET"
 printf '%s\n' "$commit" > "$STAGING/COMMIT"
 chmod +x "$STAGING/install.sh" "$STAGING/bin/"*
 
-tar -czf "$ARCHIVE" -C "$OUT" "$PACKAGE"
-if command -v sha256sum >/dev/null 2>&1; then
-  (cd "$OUT" && sha256sum "$PACKAGE.tar.gz") > "$ARCHIVE.sha256"
-else
-  (cd "$OUT" && shasum -a 256 "$PACKAGE.tar.gz") > "$ARCHIVE.sha256"
-fi
-printf '%s\n' "$ARCHIVE"
+# Keep the reader independent of the wiki installer and optional Rex listener.
+reader="begira-$VERSION-$TARGET"
+mkdir -p "$work/$reader"
+cp "$begira" "$ROOT/begira/README.md" "$STAGING"/{VERSION,TARGET,COMMIT} "$work/$reader/"
+chmod +x "$work/$reader/begira"
+
+archive() {
+  local name="$1" file="$OUT/$1.tar.gz"
+  tar -czf "$file" -C "$work" "$name"
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$OUT" && sha256sum "$name.tar.gz") > "$file.sha256"
+  else
+    (cd "$OUT" && shasum -a 256 "$name.tar.gz") > "$file.sha256"
+  fi
+  printf '%s\n' "$file"
+}
+archive "$PACKAGE"
+archive "$reader"
