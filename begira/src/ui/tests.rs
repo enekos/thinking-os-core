@@ -630,7 +630,7 @@ fn timeline_request_needs_explicit_confirmation_and_an_eligible_reviewer() -> Re
     Ok(())
 }
 
-fn click_text(app: &mut App, screen: &str, label: &str) -> Result<()> {
+fn mouse_at(screen: &str, label: &str) -> Result<event::MouseEvent> {
     let (row, column) = screen
         .lines()
         .enumerate()
@@ -639,12 +639,16 @@ fn click_text(app: &mut App, screen: &str, label: &str) -> Result<()> {
             Some((y, before.width() + label.width() / 2))
         })
         .with_context(|| format!("Missing control {label:?} in {screen}"))?;
-    assert!(app.handle(Event::Mouse(event::MouseEvent {
+    Ok(event::MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         row: row.try_into()?,
         column: column.try_into()?,
         modifiers: KeyModifiers::empty(),
-    }))?);
+    })
+}
+
+fn click_text(app: &mut App, screen: &str, label: &str) -> Result<()> {
+    assert!(app.handle(Event::Mouse(mouse_at(screen, label)?))?);
     Ok(())
 }
 
@@ -949,7 +953,110 @@ fn blocked_and_unknown_states_explain_why_and_never_ask_for_confirmation() -> Re
 }
 
 #[test]
-fn diff_click_adds_multiple_private_comments_then_submits_once() -> Result<()> {
+fn diff_clicks_must_be_close_in_time_and_position_on_the_same_target() -> Result<()> {
+    let mut app = demo()?;
+    render(&mut app, 80, 26)?;
+    press(&mut app, KeyCode::Char('d'))?;
+    let diff = render(&mut app, 80, 26)?;
+    let mouse = mouse_at(&diff, "cache.replace(next)")?;
+    let target = app.targets.hit(mouse);
+    let other = app.targets.hit(mouse_at(&diff, "cache.clear();")?);
+    let now = Instant::now();
+    assert!(!app.accept_click(mouse, target, now));
+    let later = now + Duration::from_secs(1);
+    assert!(!app.accept_click(mouse, target, later));
+    assert!(!app.accept_click(mouse, other, later));
+    assert!(!app.accept_click(mouse, target, later));
+    let far = event::MouseEvent {
+        column: mouse.column + 5,
+        ..mouse
+    };
+    assert!(!app.accept_click(far, target, later));
+    assert!(app.accept_click(far, target, later));
+    assert!(!app.accept_click(far, target, later));
+    Ok(())
+}
+
+#[test]
+fn drag_or_scroll_interrupts_a_double_click_and_release_does_not() -> Result<()> {
+    let mut app = demo()?;
+    render(&mut app, 80, 26)?;
+    press(&mut app, KeyCode::Char('d'))?;
+    let diff = render(&mut app, 80, 26)?;
+    let mouse = mouse_at(&diff, "cache.replace(next)")?;
+    app.handle(Event::Mouse(mouse))?;
+    for kind in [
+        MouseEventKind::Drag(MouseButton::Left),
+        MouseEventKind::ScrollDown,
+    ] {
+        app.handle(Event::Mouse(event::MouseEvent { kind, ..mouse }))?;
+        app.handle(Event::Mouse(mouse))?;
+        assert!(matches!(app.overlay, Overlay::None));
+    }
+    app.handle(Event::Mouse(event::MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        ..mouse
+    }))?;
+    app.handle(Event::Mouse(mouse))?;
+    let view = render(&mut app, 80, 26)?;
+    assert!(
+        view.contains("new L28 · src/cache.rs") && view.contains("▌  28 +"),
+        "{view}"
+    );
+    let tiny = render(&mut app, 16, 5)?;
+    assert!(
+        tiny.contains("new L28") && tiny.contains("Tab  Esc") && tiny.contains("▏"),
+        "{tiny}"
+    );
+    Ok(())
+}
+
+#[test]
+fn comment_modal_keeps_the_target_and_neighbors_visible_and_blocks_the_reader() -> Result<()> {
+    let mut app = demo()?;
+    render(&mut app, 80, 26)?;
+    press(&mut app, KeyCode::Char('d'))?;
+    let diff = render(&mut app, 80, 26)?;
+    let source = "cache.clear();";
+    let row = diff
+        .lines()
+        .position(|l| l.contains(source))
+        .context("removed line")?;
+    click_text(&mut app, &diff, source)?;
+    let single = render(&mut app, 80, 26)?;
+    assert_eq!(single, diff);
+    click_text(&mut app, &single, source)?;
+    let compose = render(&mut app, 80, 26)?;
+    assert!(
+        compose.contains("old L27 · src/cache.rs") && compose.contains("Tab preview"),
+        "{compose}"
+    );
+    assert!(
+        compose.lines().nth(row).is_some_and(|l| l.contains(source)),
+        "{compose}"
+    );
+    assert!(
+        compose.contains("let next = build()?;") && compose.contains("next.verified()"),
+        "{compose}"
+    );
+    app.handle(Event::Paste("Keep this?".into()))?;
+    click_text(&mut app, &compose, "next.verified()")?;
+    click_text(&mut app, &compose, "next.verified()")?;
+    press(&mut app, KeyCode::Tab)?;
+    let preview = render(&mut app, 80, 26)?;
+    assert!(
+        preview.contains("Keep this?")
+            && preview.contains("y Start review")
+            && preview.contains(source),
+        "{preview}"
+    );
+    click_text(&mut app, &preview, "Esc back")?;
+    assert_eq!(render(&mut app, 80, 26)?, diff);
+    Ok(())
+}
+
+#[test]
+fn diff_double_click_adds_multiple_private_comments_then_submits_once() -> Result<()> {
     let mut app = demo()?;
     render(&mut app, 86, 60)?;
     press(&mut app, KeyCode::Char('d'))?;
@@ -972,9 +1079,13 @@ fn diff_click_adds_multiple_private_comments_then_submits_once() -> Result<()> {
     {
         let view = render(&mut app, 86, 60)?;
         click_text(&mut app, &view, source)?;
+        assert!(matches!(app.overlay, Overlay::None));
+        click_text(&mut app, &view, source)?;
         let compose = render(&mut app, 86, 12)?;
         assert!(
-            compose.contains(heading) && compose.contains("Tab preview"),
+            compose.contains(heading)
+                && compose.contains("Tab preview")
+                && compose.contains(source),
             "{compose}"
         );
         press(&mut app, KeyCode::Tab)?;
@@ -1031,15 +1142,19 @@ fn diff_click_adds_multiple_private_comments_then_submits_once() -> Result<()> {
 }
 
 #[test]
-fn wrapped_context_click_keeps_coordinates_and_cancel_is_private() -> Result<()> {
+fn wrapped_context_double_click_keeps_coordinates_and_cancel_is_private() -> Result<()> {
     let mut app = demo()?;
     app.data.patch=Load::Ready("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -11 +20 @@\n abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\n".into());
     render(&mut app, 32, 14)?;
     press(&mut app, KeyCode::Char('d'))?;
     let screen = render(&mut app, 32, 14)?;
     click_text(&mut app, &screen, "RSTUVW")?;
+    click_text(&mut app, &screen, "RSTUVW")?;
     let view = render(&mut app, 32, 12)?;
-    assert!(view.contains("new L20 · a"), "{view}");
+    assert!(
+        view.contains("new L20 · a") && view.contains("RSTUVW"),
+        "{view}"
+    );
     app.handle(Event::Paste("why?\r\nR q M y é".into()))?;
     press(&mut app, KeyCode::Left)?;
     press(&mut app, KeyCode::Delete)?;
@@ -1051,7 +1166,7 @@ fn wrapped_context_click_keeps_coordinates_and_cancel_is_private() -> Result<()>
     );
     press(&mut app, KeyCode::Esc)?;
     press(&mut app, KeyCode::Char('R'))?;
-    assert!(render(&mut app, 48, 14)?.contains("Click a diff line"));
+    assert!(render(&mut app, 48, 14)?.contains("Double-click a diff line"));
     Ok(())
 }
 

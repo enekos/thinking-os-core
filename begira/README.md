@@ -54,7 +54,7 @@ alone. Closed and merged PRs cannot switch draft status.
 | `g` / `G` | Jump to the start or end |
 | `d` | Jump between description and diff |
 | `o` or click the PR number | Open this PR in the browser |
-| Click a diff line | Write a private inline comment and start or extend a pending review |
+| Double-click a diff line | Write a private inline comment and start or extend a pending review |
 | `R` | Preview and submit your pending review from the reader or comments list |
 | `D` or click Open / Draft | Convert to draft or mark ready for review |
 | `M` | Merge the current PR or see what is blocking it |
@@ -186,11 +186,13 @@ new blocker stops the merge. The demo only changes its local preview.
 
 ## Comment on a diff and submit a review
 
-1. Click added, deleted or context code in the diff. Check the file, side
-   and line number. Type or paste your comment. Enter adds a line.
+1. Double-click an added, deleted or unchanged line. The comment box opens
+   beside the highlighted code and shows the file, side and line number.
+   A single click leaves the diff alone. Type or paste your comment.
+   Press **Enter** for a new line.
 2. Press **Tab** to preview. **e** resumes editing and **Esc** cancels.
    Choose **y Start review** to save the first private comment on GitHub.
-3. Click more lines and choose **y Add to review**. A gold ◆ marks lines
+3. Double-click more lines and choose **y Add to review**. A gold ◆ marks lines
    with drafts. You can close Begira and reopen the same PR to continue.
 4. Click **R Submit** or press **R** to read the pending comments together.
    Use **e** to add a summary and **Tab** to preview it. In the preview,
