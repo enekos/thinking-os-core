@@ -202,7 +202,7 @@ impl Page {
             section.push_span(format!("+{}", info.additions).fg(GREEN));
             section.push_span(format!("  −{}", info.deletions).fg(RED));
         }
-        let hint = "Click a line to comment";
+        let hint = "Double-click a line to comment";
         if matches!(details,Load::Ready(info) if info.state=="open" && !info.merged)
             && section.width() + hint.len() + 2 <= usize::from(width)
         {

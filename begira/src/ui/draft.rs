@@ -5,7 +5,13 @@ use crate::github::{
 };
 use crate::page::{BLUE, GOLD, GREEN, INK, MUTED, PANEL, RED, clean, fit};
 use anyhow::{Result, ensure};
-use ratatui::{Frame, layout::Rect, style::Stylize, text::Line};
+use ratatui::{
+    Frame,
+    layout::{Constraint, Rect},
+    style::{Color, Style, Stylize},
+    text::Line,
+    widgets::{Block, BorderType, Clear, Padding},
+};
 use std::time::Instant;
 
 #[derive(Debug)]
@@ -28,6 +34,15 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    pub(super) fn submitting(&self) -> bool {
+        matches!(self.action, Action::Submit(_))
+    }
+
+    pub(super) fn on_line(&self, file: &str, number: u64, diff_side: Side) -> bool {
+        matches!(&self.action, Action::Add { path, line, side }
+            if path == file && *line == number && *side == diff_side)
+    }
+
     pub(super) fn typing(&self) -> bool {
         matches!(self.stage, Stage::Compose)
     }
@@ -127,6 +142,59 @@ impl Panel {
     }
 }
 
+/// Leave the whole source line exposed, including its wrapped rows. A resize
+/// can move it off screen or leave too little room on either side.
+fn comment_box(frame: &mut Frame, target: Option<Rect>, title: String, excerpt: &str) -> Rect {
+    let screen = frame.area();
+    let width = if screen.width >= 44 {
+        screen.width - 4
+    } else {
+        screen.width
+    };
+    let mut popup = screen.centered(Constraint::Max(width.min(88)), Constraint::Max(9));
+    let mut show_excerpt = true;
+    if let Some(target) = target {
+        frame
+            .buffer_mut()
+            .set_style(target, Style::new().bg(Color::Rgb(60, 49, 33)).bold());
+        for y in target.top()..target.bottom() {
+            frame.render_widget("▌".fg(GOLD), Rect::new(target.x - 1, y, 1, 1));
+        }
+        let above = target.top();
+        let below = screen.bottom() - target.bottom();
+        let room = above.max(below);
+        // Two borders, at least one body row and the shortcut bar.
+        if room >= 4 {
+            let gap = room.saturating_sub(6).min(2);
+            popup.height = popup.height.min(room - gap);
+            popup.y = if below >= above {
+                target.bottom() + gap
+            } else {
+                target.top() - gap - popup.height
+            };
+            show_excerpt = false;
+        }
+    }
+    let border = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(BLUE))
+        .padding(Padding::horizontal(u16::from(width >= 40)))
+        .bg(PANEL)
+        .title(format!(" {title} ").fg(BLUE).bold());
+    let mut inner = border.inner(popup);
+    frame.render_widget(Clear, popup);
+    frame.render_widget(border, popup);
+    if show_excerpt {
+        frame.render_widget(
+            fit(excerpt, usize::from(inner.width)).fg(GOLD),
+            Rect { height: 1, ..inner },
+        );
+        inner.y += 1;
+        inner.height -= 1;
+    }
+    inner
+}
+
 impl App {
     fn review_snapshot(&self) -> Result<&Snapshot> {
         ensure!(!self.stale, "Cached data · r refresh before reviewing");
@@ -183,7 +251,7 @@ impl App {
         let snapshot = match self.review_snapshot() {
             Ok(s) if s.count().is_some() => s,
             Ok(_) => {
-                self.notice = Some("Click a diff line to start a review".into());
+                self.notice = Some("Double-click a diff line to start a review".into());
                 return;
             }
             Err(e) => {
@@ -267,29 +335,22 @@ impl App {
         self.overlay = Overlay::None;
     }
 
-    pub(super) fn draw_draft(&mut self, frame: &mut Frame, width: u16, margin: u16) {
+    pub(super) fn draw_draft(
+        &mut self,
+        frame: &mut Frame,
+        width: u16,
+        margin: u16,
+        target: Option<Rect>,
+    ) {
         let (Overlay::Draft(panel), Load::Ready(snapshot)) = (&mut self.overlay, &self.data.draft)
         else {
             return;
         };
-        let row = |y| Rect::new(margin, y, width, 1);
-        let bottom = frame.area().height - 1;
-        let mut content = Page {
-            width,
-            ..Page::default()
-        };
-        let mut start = 2;
         let mut heading = match &panel.action {
             Action::Add { path, line, side } => {
                 let side = if *side == Side::Left { "old" } else { "new" };
-                if bottom > 5 {
-                    frame.render_widget(
-                        fit(&panel.excerpt, usize::from(width)).fg(MUTED),
-                        row(start),
-                    );
-                    start += 1;
-                }
-                format!("Comment · {side} L{line} · {}", clean(path))
+                let prefix = if width >= 32 { "Comment · " } else { "" };
+                format!("{prefix}{side} L{line} · {}", clean(path))
             }
             Action::Submit(_) if panel.typing() => "Review summary".to_owned(),
             Action::Submit(event) => format!(
@@ -310,7 +371,23 @@ impl App {
         if self.demo {
             heading.push_str(" · Demo only");
         }
-        frame.render_widget(heading.fg(BLUE).bold().bg(PANEL), row(1));
+        let inner = if panel.submitting() {
+            frame.render_widget(
+                heading.fg(BLUE).bold().bg(PANEL),
+                Rect::new(margin, 1, width, 1),
+            );
+            Rect::new(margin, 2, width, frame.area().height - 2)
+        } else {
+            comment_box(frame, target, heading, &panel.excerpt)
+        };
+        let width = inner.width;
+        let row = |y| Rect::new(inner.x, y, width, 1);
+        let start = inner.top();
+        let bottom = inner.bottom() - 1;
+        let mut content = Page {
+            width,
+            ..Page::default()
+        };
         if let Stage::Failed(err) = &panel.stage {
             content.wrap(clean(err).fg(RED).into());
         }
@@ -381,7 +458,8 @@ impl App {
         }
         let hint = match &panel.stage {
             Stage::Compose if width >= 39 => "Tab preview  Enter new line  Esc cancel",
-            Stage::Compose => "Tab preview  Esc",
+            Stage::Compose if width >= 16 => "Tab preview  Esc",
+            Stage::Compose => "Tab  Esc",
             Stage::Preview if matches!(panel.action, Action::Add { .. }) => {
                 if width < 32 {
                     "y add  e  Esc"

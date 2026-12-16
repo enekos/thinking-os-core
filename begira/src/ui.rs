@@ -123,7 +123,7 @@ struct App {
     notice: Option<String>,
     browser: Option<Request>,
     targets: Targets,
-    last_click: Option<(u16, u16, Instant)>,
+    last_click: Option<(event::MouseEvent, Option<Click>, Instant)>,
     wants_editor: bool,
     jump_to_diff: bool,
 }
@@ -287,6 +287,8 @@ impl App {
 
     fn reflow(&mut self, width: u16) {
         if self.page.width != width {
+            // File indices and row numbers belong to one layout of one PR.
+            self.cancel_comment_click();
             // A file jump should still land at the header if a resize changes
             // how many lines the description or earlier patches occupy.
             let file = self.page.files.iter().position(|f| f.row == self.top);
@@ -355,8 +357,8 @@ impl App {
         self.reflow(width);
         let row = |y| Rect::new(margin, y, width, 1);
         frame.render_widget(&self.page.header, row(0));
-        if matches!(self.overlay, Overlay::Draft(_)) {
-            self.draw_draft(frame, width, margin);
+        if matches!(&self.overlay, Overlay::Draft(panel) if panel.submitting()) {
+            self.draw_draft(frame, width, margin, None);
             return;
         }
         if matches!(self.overlay, Overlay::Merge(_)) {
@@ -462,6 +464,7 @@ impl App {
         let focus = self
             .review_focus
             .and_then(|target| self.page.review_row(target));
+        let mut comment_area: Option<Rect> = None;
         for (y, (pos, line)) in
             (y..area.height - 1).zip(self.page.rows.iter().enumerate().skip(self.top))
         {
@@ -486,15 +489,23 @@ impl App {
                     side,
                     row: anchor,
                 } = *action
-                    && anchor == pos
-                    && let (Some(file), Load::Ready(draft)) =
-                        (self.page.files.get(file), &self.data.draft)
-                    && draft
-                        .notes()
-                        .iter()
-                        .any(|note| note.matches(&file.name, line, side))
+                    && let Some(file) = self.page.files.get(file)
                 {
-                    frame.render_widget("◆".fg(crate::page::GOLD), Rect::new(margin - 1, y, 1, 1));
+                    if matches!(&self.overlay, Overlay::Draft(panel) if panel.on_line(&file.name, line, side))
+                    {
+                        comment_area = Some(comment_area.map_or(area, |rect| rect.union(area)));
+                    } else if anchor == pos
+                        && let Load::Ready(draft) = &self.data.draft
+                        && draft
+                            .notes()
+                            .iter()
+                            .any(|note| note.matches(&file.name, line, side))
+                    {
+                        frame.render_widget(
+                            "◆".fg(crate::page::GOLD),
+                            Rect::new(margin - 1, y, 1, 1),
+                        );
+                    }
                 }
             }
             if focus == Some(pos) {
@@ -552,6 +563,11 @@ impl App {
             Rect::new(0, area.height - 1, area.width, 1),
         );
         frame.render_widget(footer, row(area.height - 1));
+        if matches!(self.overlay, Overlay::Draft(_)) {
+            self.targets.clear();
+            self.draw_draft(frame, width, margin, comment_area);
+            return;
+        }
         if matches!(self.overlay, Overlay::Help) {
             self.targets.clear();
             self.targets.bind(area, Click::Key(KeyCode::Esc));
@@ -561,7 +577,7 @@ impl App {
             );
             frame.render_widget(Clear, popup);
             frame.render_widget(Paragraph::new(
-                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  t           Timeline and review requests\n  a           Approve PR (also in reviews)\n  D           Draft / ready for review\n  M           Merge or see blockers\n  u U         Next / previous unresolved\n  x           Resolve / reopen thread\n  Click line  Start or add to review\n  R           Submit pending review\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
+                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  t           Timeline and review requests\n  a           Approve PR (also in reviews)\n  D           Draft / ready for review\n  M           Merge or see blockers\n  u U         Next / previous unresolved\n  x           Resolve / reopen thread\n  Double-click a diff line to comment\n  R           Submit pending review\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
                 .wrap(Wrap{trim:false}).style(Style::new().fg(INK).bg(PANEL))
                 .block(Block::bordered().title(" Begira · Shortcuts ").border_style(Style::new().fg(BLUE))),popup);
         }
@@ -627,7 +643,43 @@ impl App {
         frame.render_widget(self.targets.shortcuts(bar, hint), bar);
     }
 
+    fn cancel_comment_click(&mut self) {
+        if let Some((_, target, _)) = &mut self.last_click {
+            *target = None;
+        }
+    }
+
+    fn accept_click(
+        &mut self,
+        mouse: event::MouseEvent,
+        action: Option<Click>,
+        now: Instant,
+    ) -> bool {
+        let last = self.last_click.replace((mouse, action, now));
+        let recent = last.filter(|(prev, _, at)| {
+            prev.column.abs_diff(mouse.column) <= 1
+                && prev.row.abs_diff(mouse.row) <= 1
+                && now.duration_since(*at) < Duration::from_millis(500)
+        });
+        match action {
+            Some(Click::Comment { .. }) => {
+                let double = recent
+                    .is_some_and(|(prev, target, _)| prev.row == mouse.row && target == action);
+                if double {
+                    self.cancel_comment_click();
+                }
+                double
+            }
+            // A second click can land on a confirmation drawn under the first.
+            Some(Click::Key(KeyCode::Char('y'))) => recent.is_none(),
+            _ => true,
+        }
+    }
+
     fn handle(&mut self, event: Event) -> Result<bool> {
+        if !matches!(event, Event::Mouse(_)) {
+            self.cancel_comment_click();
+        }
         let key = match event {
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
@@ -644,20 +696,15 @@ impl App {
             Event::Mouse(m) => {
                 let action = self.targets.hit(m);
                 if m.kind == event::MouseEventKind::Down(event::MouseButton::Left) {
-                    // A double-click can land on a newly drawn confirmation
-                    // directly underneath the shortcut that opened it.
-                    let now = Instant::now();
-                    let last = self.last_click.replace((m.column, m.row, now));
-                    if action == Some(Click::Key(KeyCode::Char('y')))
-                        && last.is_some_and(|(x, y, at)| {
-                            x.abs_diff(m.column) <= 1
-                                && y.abs_diff(m.row) <= 1
-                                && now.duration_since(at) < Duration::from_millis(500)
-                        })
-                    {
+                    if !self.accept_click(m, action, Instant::now()) {
                         return Ok(true);
                     }
                     self.notice = None;
+                } else if !matches!(
+                    m.kind,
+                    event::MouseEventKind::Moved | event::MouseEventKind::Up(_)
+                ) {
+                    self.cancel_comment_click();
                 }
                 return match action {
                     Some(action) => self.click(action),
@@ -973,20 +1020,15 @@ impl App {
                 || event::poll(Duration::from_millis(if loading { 15 } else { 200 }))?
             {
                 let event = event::read()?;
-                if let Event::Mouse(mouse) = event
-                    && matches!(
-                        mouse.kind,
-                        event::MouseEventKind::Moved
-                            | event::MouseEventKind::Drag(_)
-                            | event::MouseEventKind::Up(_)
-                    )
-                {
-                    continue;
-                }
+                dirty = !matches!(&event, Event::Mouse(mouse) if matches!(
+                    mouse.kind,
+                    event::MouseEventKind::Moved
+                        | event::MouseEventKind::Drag(_)
+                        | event::MouseEventKind::Up(_)
+                ));
                 if !self.handle(event)? {
                     break;
                 }
-                dirty = true;
             }
         }
         if pasting {
