@@ -17,7 +17,7 @@ that is the only installation path that needs Rust.
 | Binary | Module | Job |
 |---|---|---|
 | `sare` | `src/sare/` | extract · fuse · serve · retype · viz — the pipeline |
-| `zaindu` | `src/watch/` | poll GitHub and Linear, commit to SQLite, deliver proposals |
+| `zaindu` | `src/watch/` | poll GitHub and Linear, store events and proposals in SQLite |
 | `ikusi` | `src/ikusi/` | the viewer on `127.0.0.1:4747` |
 
 The library crate is `os`: `kg` (ontology, frontmatter, SQLite, Node/Edge),

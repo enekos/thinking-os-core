@@ -285,7 +285,7 @@ if [ -f "$WIKI/graph/ontology.yaml" ]; then
   cp "$CORE/template/scripts/autocommit.sh" "$WIKI/scripts/"
   chmod +x "$timer_script" "$WIKI/scripts/autocommit.sh"
   # Existing wikis own their ignore files. Add only missing entries, before polling.
-  for pattern in '/graph/events.sqlite3' '/graph/graph.sqlite3' '/graph/*.sqlite3-*' '/graph/*.sqlite3.lock'; do
+  for pattern in '/graph/events.sqlite3' '/graph/graph.sqlite3' '/graph/*.sqlite3-*' '/graph/*.sqlite3.lock' '/inbox/'; do
     grep -Fqx "$pattern" "$WIKI/.gitignore" 2>/dev/null || printf '\n%s\n' "$pattern" >> "$WIKI/.gitignore"
   done
   [ -e "$WIKI/Makefile" ] || cp "$CORE/template/Makefile" "$WIKI/Makefile"
@@ -350,6 +350,10 @@ fi
 step "first run"
 export THINKING_OS_ROOT="$WIKI"
 sare migrate --root "$WIKI" || die "relationship migration failed. Correct the reported input and rerun install."
+if [ -d "$WIKI/inbox" ]; then
+  zaindu migrate-inbox --root "$WIKI" || die "Inbox import failed. Review the error and retry with zaindu migrate-inbox."
+  note "Back up graph/events.sqlite3 before removing imported files with zaindu migrate-inbox --remove-files."
+fi
 zaindu poll --root "$WIKI" --summary || note "zaindu poll failed — see above"
 sare build >/dev/null 2>&1 || sare build pages >/dev/null
 graph_counts=$(sare fuse --quiet --root "$WIKI")

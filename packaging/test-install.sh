@@ -74,6 +74,10 @@ case '$tool' in
     esac
     ;;
   zaindu)
+    if [ "\$1" = migrate-inbox ]; then
+      [ "\$#" = 3 ] && [ "\$2" = --root ] && [ "\$3" = "\$root" ] || exit 1
+      : > "$TEMP_DIR/migrated"
+    fi
     if [ "\${1:-}" = poll ]; then
       mkdir -p "\$root/graph"
       : > "\$root/graph/events.sqlite3"
@@ -145,6 +149,13 @@ check_event_files() {
   [ -z "$(git -C "$TEST_HOME/wiki" ls-files 'graph/events.sqlite3*')" ] || fail 'SQLite files tracked'
 }
 check_event_files
+[ ! -e "$TEST_HOME/wiki/inbox" ] || fail 'new wiki has a file inbox'
+mkdir -p "$TEST_HOME/wiki/inbox/events"
+legacy=inbox/events/2026-01-03.md
+printf '%s\n' '- [ ] legacy' > "$TEST_HOME/wiki/$legacy"
+run_installed git -C "$TEST_HOME/wiki" add -f -- "$legacy"
+run_installed git -C "$TEST_HOME/wiki" commit -qm 'tracked inbox before upgrade' -- "$legacy"
+printf '%s\n' '- [x] owner edit' > "$TEST_HOME/wiki/$legacy"
 printf 'local-ignore\n' > "$TEST_HOME/wiki/.gitignore"
 printf '\n# custom timer hook\n' >> "$TEST_HOME/wiki/scripts/zaindu-poll.sh"
 mkdir -p "$TEST_HOME/wiki/graph/events"
@@ -177,6 +188,10 @@ run_installed "$TEST_HOME/bin/thinking-os" update > "$TEMP_DIR/update.log" 2>&1 
 run_installed "$TEST_HOME/bin/sare" --version | grep -q '0.0.2' || fail 'update did not activate the new tool'
 assert_file "$TEST_HOME/wiki/concepts/upstream-new.md"
 check_event_files
+assert_file "$TEMP_DIR/migrated"
+grep -Fqx -- '- [x] owner edit' "$TEST_HOME/wiki/$legacy" || fail 'changed a legacy inbox file'
+git -C "$TEST_HOME/wiki" check-ignore -q inbox/events/2026-01-04.md || fail 'unignored legacy inbox'
+git -C "$TEST_HOME/wiki" show "HEAD:$legacy" | grep -Fqx -- '- [ ] legacy' || fail 'autocommit includes the inbox'
 grep -qx 'local-ignore' "$TEST_HOME/wiki/.gitignore" || fail 'removed local ignores'
 grep -q 'custom timer hook' "$TEST_HOME/wiki/scripts/zaindu-poll.sh" || fail 'lost custom timer hook'
 grep -qx history "$TEST_HOME/wiki/graph/events/2026-01.tsv" || fail 'changed historical events'

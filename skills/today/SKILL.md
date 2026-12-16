@@ -22,8 +22,10 @@ Use `sare today` to reuse existing views offline when the user asks for a quick
 briefing or cached data is sufficient. Inspect `source_freshness` either way;
 report missing, stale or failed sources, never present cached data as current.
 The collector returns work/projects/health excerpts, active project metadata,
-deduplicated live git probes, unchecked proposals from the latest 30 inbox
-files (at most 100), the last five log entries, and the latest briefing.
+deduplicated live git probes, up to 100 open items from the latest 30 SQLite
+inbox dates, the last five log entries and the latest briefing. Each proposal
+has an `id`, UTC `date` and `text`. For a full day use
+`zaindu proposals --date YYYY-MM-DD`. Leave completion to the owner.
 Missing files and truncation are explicit. It does not write briefing pages.
 
 Do not repeat the collector's git probes or query GitHub/Linear for facts its

@@ -123,7 +123,7 @@ On "go":
 
 - `sources/` — immutable raw material. Never touch.
 - `briefings/` — point-in-time snapshots. Compacting them destroys the "what did I know on day X" record.
-- `inbox/` — already ephemeral by design.
+- Leave the local SQLite inbox to `zaindu proposals`.
 - `CLAUDE.md`, `README.md` — schema, not signal.
 - Leave `index.md` and `graph/` alone. SQLite owns relationships and history, and the engine generates the reports.
 - `concepts/` and `decisions/` page bodies — they're already curated; if one of those gets bloated, that's a `/lint` finding, not a synthesis target.

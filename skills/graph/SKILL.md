@@ -26,7 +26,8 @@ and queries read the same published revision.
 
 Only `graph/claims.sqlite3` is versioned. It stores authored relationships,
 service definitions and code references. Commit it with your page changes.
-The full graph and `graph/events.sqlite3` stay local. Zaindu writes its PR
+The full graph stays local. So do watcher history and the inbox in
+`graph/events.sqlite3`. Zaindu writes its PR
 and GitHub issue snapshots directly to the graph database. See
 [watcher storage](references/zaindu.md).
 

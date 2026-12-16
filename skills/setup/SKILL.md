@@ -103,6 +103,10 @@ reuse the saved wiki, skills directory, and timer settings. The installer verifi
 the new archive before switching the `current` symlink, so a failed download or
 checksum leaves the previous release active.
 
+The installer imports legacy inbox files into `graph/events.sqlite3` and
+leaves the originals in place. Check `zaindu proposals --all` and follow the
+[backup and cleanup steps](../graph/references/zaindu.md) before retiring files.
+
 Engine-managed skills and wiki scripts are refreshed. New template pages are
 added, existing personal pages are untouched, and differences in `CLAUDE.md`
 or `graph/ontology.yaml` are printed for manual review and merging.

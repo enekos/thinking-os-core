@@ -2,17 +2,15 @@
 # Commits the machine-written part of the wiki, at most once an hour, so the
 # working tree never piles up weeks of generated churn into one huge diff.
 #
-# Only these paths, and only on the default branch: the proposal inbox, the
-# generated reports and index. Pages, SQLite data,
-# sources and anything you have staged are never touched — `git commit --only`
-# commits the listed paths and leaves the rest of the index as it was.
+# Commit only the generated reports and index on the default branch.
+# Leave pages, sources, the SQLite inbox and other staged work alone.
 # Never pushes.
 set -uo pipefail
 
 WIKI="${WIKI:-$(dirname "$(dirname "$(realpath "$0")")")}"
 STAMP="$WIKI/scripts/.autocommit-stamp"
 EVERY=3600
-PATHS=(inbox/events graph/views index.md)
+PATHS=(graph/views index.md)
 
 git() { command git -C "$WIKI" "$@"; }
 
@@ -36,4 +34,4 @@ changed=$(git diff --cached --name-only -- "${existing[@]}" | wc -l | tr -d ' ')
 touch "$STAMP"
 [ "$changed" -gt 0 ] || exit 0
 
-git commit -q --only -m "auto: proposals + reports ($changed files)" -- "${existing[@]}"
+git commit -q --only -m "auto: reports ($changed files)" -- "${existing[@]}"
