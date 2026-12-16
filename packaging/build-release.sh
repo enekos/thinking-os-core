@@ -63,9 +63,13 @@ done
 cp "$ROOT/packaging/thinking-os.sh" "$STAGING/bin/thinking-os"
 cp "$ROOT/install.sh" "$STAGING/"
 printf '%s\n' "$VERSION" > "$STAGING/VERSION"
-cp -R "$ROOT/skills" "$ROOT/template" "$ROOT/deploy" "$STAGING/"
+# Tests write ignored graph caches under template/. Ship only committed inputs
+# and keep macOS resource forks out of the platform archives.
+export COPYFILE_DISABLE=1
+commit="$(git -C "$ROOT" rev-parse HEAD)"
+git -C "$ROOT" archive --format=tar "$commit" -- skills template deploy | tar -xf - -C "$STAGING"
 printf '%s\n' "$TARGET" > "$STAGING/TARGET"
-git -C "$ROOT" rev-parse HEAD > "$STAGING/COMMIT"
+printf '%s\n' "$commit" > "$STAGING/COMMIT"
 chmod +x "$STAGING/install.sh" "$STAGING/bin/"*
 
 tar -czf "$ARCHIVE" -C "$OUT" "$PACKAGE"
