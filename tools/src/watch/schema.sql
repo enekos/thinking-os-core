@@ -40,10 +40,3 @@ CREATE TABLE watch_state (
     watch_pending  INTEGER NOT NULL CHECK (watch_pending IN (0,1)),
     issues_pending INTEGER NOT NULL CHECK (issues_pending IN (0,1))
 ) STRICT;
-
-CREATE TABLE pending_proposals (
-    event_id  INTEGER PRIMARY KEY REFERENCES events(id),
-    body      TEXT NOT NULL
-) STRICT;
-
-PRAGMA user_version = 1;

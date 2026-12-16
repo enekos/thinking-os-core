@@ -1,4 +1,4 @@
-//! SQLite owns the event history, the diff baseline and undelivered output.
+//! SQLite owns event history, proposals, the diff baseline and pending graph writes.
 //! Only a PollWriter may advance the baseline. Its process lock is held across
 //! the fetch, but SQLite transactions never span remote or filesystem calls.
 use super::events::{Event, Kind};
@@ -6,22 +6,24 @@ use super::model::Snapshot;
 use super::{github_issues, graph, proposals};
 use crate::kg::{self, Paths};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params, params_from_iter};
-use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::Path;
 use std::time::Duration;
 
+pub mod inbox;
+mod legacy;
+
 pub const DATABASE: &str = "graph/events.sqlite3";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-fn configure(db: &Connection) -> Result<()> {
+fn configure(db: &Connection) -> Result<i64> {
     db.busy_timeout(Duration::from_secs(3))?;
     db.pragma_update(None, "foreign_keys", true)?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if version != 1 {
+    if !matches!(version, 1 | 2) {
         return Err(format!("unsupported event database version {version}").into());
     }
-    Ok(())
+    Ok(version)
 }
 
 fn reader(root: &Path) -> Result<Option<Connection>> {
@@ -118,6 +120,14 @@ pub(super) struct PollWriter {
 
 impl PollWriter {
     pub fn acquire(root: &Path) -> Result<Self> {
+        let (mut writer, version) = Self::open(root)?;
+        if version == 1 {
+            legacy::import(root, &mut writer.db, version, false)?;
+        }
+        Ok(writer)
+    }
+
+    fn open(root: &Path) -> Result<(Self, i64)> {
         fs::create_dir_all(root.join("graph"))?;
         let lock = File::options()
             .create(true)
@@ -145,13 +155,14 @@ impl PollWriter {
                 let mut initial = Connection::open(&tmp)?;
                 let tx = initial.transaction()?;
                 tx.execute_batch(include_str!("schema.sql"))?;
+                tx.execute_batch(include_str!("store/inbox.sql"))?;
                 tx.commit()?;
             }
             fs::rename(tmp, &path)?;
         }
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        configure(&db)?;
-        Ok(Self { db, _lock: lock })
+        let version = configure(&db)?;
+        Ok((Self { db, _lock: lock }, version))
     }
 
     pub fn baseline(&self) -> Result<Snapshot> {
@@ -176,8 +187,8 @@ impl PollWriter {
             let mut link = tx.prepare(
                 "INSERT INTO event_issues(event_id,issue_id,evidence,state) VALUES (?,?,?,?)",
             )?;
-            let mut queue =
-                tx.prepare("INSERT INTO pending_proposals(event_id,body) VALUES (?,?)")?;
+            let mut propose =
+                tx.prepare("INSERT INTO proposals(event_id,day,body) VALUES (?,date(?),?)")?;
             for e in events {
                 let id = insert.insert(params![
                     e.ts,
@@ -193,7 +204,7 @@ impl PollWriter {
                     link.execute(params![id, issue.id, issue.evidence.tag(), issue.state])?;
                 }
                 if let Some(line) = proposals::proposal(e, index) {
-                    queue.execute(params![id, line])?;
+                    propose.execute(params![id, e.ts, line])?;
                 }
             }
         }
@@ -206,34 +217,6 @@ impl PollWriter {
             params![json, fresh_prs, fresh_issues],
         )?;
         tx.commit()?;
-        Ok(())
-    }
-
-    /// The file carries the same key as the committed event. Delivery and
-    /// acknowledgement can be retried independently of transition detection.
-    fn deliver_inbox(&mut self, root: &Path, wrote: &mut Vec<String>) -> Result<()> {
-        let mut days = BTreeMap::<String, Vec<(String, String)>>::new();
-        {
-            let mut stmt = self.db.prepare(
-                "SELECT substr(e.observed_at,1,10), e.event_key, p.body
-                 FROM pending_proposals p JOIN events e ON e.id=p.event_id ORDER BY p.event_id",
-            )?;
-            let mut rows = stmt.query([])?;
-            while let Some(row) = rows.next()? {
-                days.entry(row.get(0)?)
-                    .or_default()
-                    .push((row.get(1)?, row.get(2)?));
-            }
-        }
-        for (day, actions) in days {
-            let count = proposals::deliver(root, &day, &actions)?;
-            let tx = self.db.transaction()?;
-            for (key, _) in &actions {
-                tx.execute("DELETE FROM pending_proposals WHERE event_id=(SELECT id FROM events WHERE event_key=?)",[key])?;
-            }
-            tx.commit()?;
-            wrote.push(format!("inbox/events/{day}.md (+{count})"));
-        }
         Ok(())
     }
 
@@ -278,16 +261,13 @@ impl PollWriter {
         let Some((watch, issues)) = pending else {
             return Ok(());
         };
-        // Try all three outputs even when one destination is unavailable.
+        // Try both graph outputs even when one destination is unavailable.
         let mut errors = Vec::new();
         if watch && let Err(e) = self.deliver_watch(root, snap, wrote) {
             errors.push(format!("watch: {e}"));
         }
         if issues && let Err(e) = self.deliver_issues(root, snap, wrote) {
             errors.push(format!("github-issues: {e}"));
-        }
-        if let Err(e) = self.deliver_inbox(root, wrote) {
-            errors.push(format!("inbox: {e}"));
         }
         if !errors.is_empty() {
             return Err(format!("history committed, output pending: {}", errors.join(", ")).into());

@@ -86,14 +86,15 @@ fn github_issues_seed_close_reopen_and_retry_without_duplicate_proposals() {
     );
     assert!(kinds(&wiki.poll(Some(vec![closed]))).is_empty());
     assert_eq!(kinds(&wiki.poll(Some(vec![open]))), ["issue.state_changed"]);
-    let inbox = fs::read_to_string(
-        wiki.0
-            .root
-            .join(format!("inbox/events/{}.md", os::clock::today())),
-    )
-    .unwrap();
-    assert_eq!(inbox.lines().filter(|l| l.starts_with("- [ ]")).count(), 1);
-    assert!(inbox.contains("acme/core/issues/12"));
+    let packet = os::sare::today::collect(&wiki.0);
+    assert_eq!(packet["proposals"].as_array().unwrap().len(), 1);
+    assert!(
+        packet["proposals"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("acme/core/issues/12")
+    );
+    assert!(!wiki.0.root.join("inbox").exists());
 }
 
 #[test]
@@ -221,6 +222,8 @@ fn today_cli_collects_old_pending_work_and_bounds_views_without_mutating_them() 
         "---\ntitle: Core\nstatus: active\nsummary: Engine\n---\nSecret long project body\n",
     )
     .unwrap();
+    os::watch::store::inbox::migrate(&wiki.0.root, false).unwrap();
+    fs::remove_file(wiki.0.root.join("inbox/events/2026-01-01.md")).unwrap();
     let large = "work".repeat(10000);
     fs::write(wiki.0.views().join("work.md"), &large).unwrap();
     fs::write(

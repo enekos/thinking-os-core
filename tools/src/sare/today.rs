@@ -1,5 +1,6 @@
 //! Deterministic, bounded briefing inputs. Collection never writes wiki pages.
 use crate::kg::{self, Paths};
+use crate::watch::store::inbox;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
@@ -88,27 +89,23 @@ pub fn collect(paths: &Paths) -> Value {
         json!({"repo": repo, "status": status.map(|s| s.lines().take(15).collect::<Vec<_>>().join("\n")),
             "recent": recent, "note": "status limited to 15 lines; untracked files excluded"})
     }).collect();
-    let mut proposals = Vec::new();
-    let mut proposals_truncated = false;
-    let inbox = markdown_files(&paths.root.join("inbox/events"));
-    for file in inbox.iter().rev().take(30) {
-        let value = excerpt(file);
-        if let Some(text) = value["text"].as_str() {
-            for line in text.lines().filter(|l| l.starts_with("- [ ] ")) {
-                if proposals.len() == 100 {
-                    proposals_truncated = true;
-                    break;
-                }
-                proposals.push(json!({"file": paths.rel(file), "text": crate::watch::proposals::visible(line)}));
-            }
-        }
-        if value["truncated"] == true {
-            warnings.push(format!("{} truncated", paths.rel(file)));
-        }
-    }
+    let mut items = inbox::list(&paths.root, inbox::Window::Briefing).unwrap_or_else(|e| {
+        warnings.push(format!("cannot read proposals: {e}"));
+        Vec::new()
+    });
+    let proposals_truncated =
+        items.len() > inbox::BRIEFING_LIMIT || items.iter().any(|i| i.truncated);
     if proposals_truncated {
-        warnings.push("proposal output capped at 100; expand inbox files when needed".into());
+        warnings.push(
+            "proposal output truncated, use zaindu proposals --date YYYY-MM-DD for a full day"
+                .into(),
+        );
+        items.truncate(inbox::BRIEFING_LIMIT);
     }
+    let proposals: Vec<_> = items
+        .into_iter()
+        .map(|item| json!({"id": item.id, "date": item.day, "text": item.text}))
+        .collect();
     let briefings = markdown_files(&paths.root.join("briefings"));
     let latest = briefings
         .last()
@@ -150,7 +147,7 @@ pub fn collect(paths: &Paths) -> Value {
         .collect();
     json!({"collected_at": crate::clock::stamp(), "root": paths.root,
         "source_freshness": freshness, "views": views, "active_projects": projects,
-        "git": git, "proposals": proposals, "proposals_truncated": proposals_truncated, "proposal_window": "latest 30 inbox files, at most 100 items",
+        "git": git, "proposals": proposals, "proposals_truncated": proposals_truncated, "proposal_window": "latest 30 proposal dates, at most 100 open items",
         "last_log_entries_newest_first": entries, "log_error": log.get("error"),
         "latest_briefing": latest, "warnings": warnings,
         "next": "Read shortlisted project pages for Next up; rank priorities and write the briefing. Collection makes no remote requests."})
