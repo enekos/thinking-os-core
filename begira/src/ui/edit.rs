@@ -12,11 +12,15 @@ use ratatui::crossterm::{
 use ratatui::widgets::Paragraph;
 
 use super::*;
-use crate::github::Label;
+use crate::github::{Label, readiness::Readiness};
 use crate::page::{GOLD, clean, label_color};
 
 #[derive(Debug)]
 enum Change {
+    Readiness {
+        pr: Pr,
+        target: Readiness,
+    },
     Label {
         catalog: Load<Vec<Label>>,
         query: String,
@@ -144,6 +148,18 @@ impl Edit {
             return Ok(false);
         };
         match &self.change {
+            Change::Readiness {
+                pr: original,
+                target,
+            } => {
+                ensure!(original.same_pull(pr), "PR changed · cancel and refresh");
+                if matches!(self.progress, Progress::Check(_)) {
+                    self.progress = Progress::Submit(target.submit(pr, details, &raw)?);
+                    return Ok(false);
+                }
+                target.confirm(details, &raw)?;
+                Ok(true)
+            }
             Change::Approval {
                 pr: target,
                 commit,
@@ -222,6 +238,21 @@ impl Edit {
             return Ok(true);
         }
         match &mut self.change {
+            Change::Readiness {
+                pr: original,
+                target,
+            } => match key {
+                KeyCode::Char('n') => return Ok(true),
+                KeyCode::Char('y') if matches!(self.progress, Progress::Ready) => {
+                    ensure!(original.same_pull(pr), "PR changed · cancel and refresh");
+                    if demo {
+                        details.draft = target.is_draft();
+                        return Ok(true);
+                    }
+                    self.progress = Progress::Check(original.metadata()?);
+                }
+                _ => {}
+            },
             Change::Label {
                 catalog,
                 query,
@@ -330,6 +361,42 @@ impl Edit {
         let row = |y| Rect::new(margin, y, width, 1);
         let mut lines = Vec::<Line>::new();
         let hint = match &self.change {
+            Change::Readiness { pr, target } => {
+                let (question, consequence) = match target {
+                    Readiness::Draft => (
+                        "Convert to draft?",
+                        "Merging is blocked until the PR is ready again.",
+                    ),
+                    Readiness::Ready => ("Ready for review?", "GitHub may notify reviewers."),
+                };
+                let mut preview = Page {
+                    width,
+                    ..Page::default()
+                };
+                preview.wrap(Line::from(question.fg(BLUE).bold()));
+                preview.wrap(Line::from(pr.to_string().fg(INK)));
+                if let Progress::Failed(err) = &self.progress {
+                    preview.wrap(Line::from(clean(err).fg(RED)));
+                    lines.extend(preview.rows);
+                    "Esc back"
+                } else {
+                    preview.wrap(Line::from(clean(&details.title).fg(INK).bold()));
+                    preview.wrap(Line::from(
+                        if demo {
+                            "Demo · Local only"
+                        } else {
+                            consequence
+                        }
+                        .fg(GOLD),
+                    ));
+                    lines.extend(preview.rows);
+                    if width >= 19 {
+                        "y confirm  Esc back"
+                    } else {
+                        "y confirm  Esc"
+                    }
+                }
+            }
             Change::Label {
                 catalog,
                 query,
@@ -482,7 +549,14 @@ impl Edit {
             frame.render_widget(line, row(y));
         }
         let footer = match &self.progress {
-            Progress::Failed(_) if matches!(self.change, Change::Approval { .. }) => hint.fg(RED),
+            Progress::Failed(_)
+                if matches!(
+                    self.change,
+                    Change::Approval { .. } | Change::Readiness { .. }
+                ) =>
+            {
+                hint.fg(RED)
+            }
             Progress::Check(_) if matches!(self.change, Change::Approval { .. }) => {
                 "Checking latest commit…".fg(GOLD)
             }
@@ -503,6 +577,30 @@ impl Edit {
 }
 
 impl App {
+    pub(super) fn change_readiness(&mut self) {
+        let (Some(pr), Load::Ready(info)) = (self.prs.get(self.selected), &self.data.details)
+        else {
+            self.notice = Some("PR details required · r retry".into());
+            return;
+        };
+        if info.merged || info.state != "open" {
+            self.notice = Some("Only open PRs can switch draft status".into());
+            return;
+        }
+        self.overlay = Overlay::Edit(Box::new(Edit {
+            change: Change::Readiness {
+                pr: pr.clone(),
+                target: if info.draft {
+                    Readiness::Ready
+                } else {
+                    Readiness::Draft
+                },
+            },
+            progress: Progress::Ready,
+            diagrams: Diagrams::default(),
+        }));
+    }
+
     pub(super) fn request_approval(&mut self, from_reviews: Option<usize>) {
         if matches!(&self.data.draft, Load::Ready(draft) if draft.count().is_some()) {
             self.notice = Some("Pending review · R to choose a verdict and submit".into());
@@ -543,7 +641,19 @@ impl App {
         let Overlay::Edit(panel) = std::mem::take(&mut self.overlay) else {
             return;
         };
-        if let Change::Approval {
+        if let Change::Readiness { pr, target } = panel.change {
+            if saved {
+                self.page.width = 0;
+                self.next_refresh = Instant::now();
+                let prefix = if self.demo { "Demo · " } else { "" };
+                let status = if target.is_draft() {
+                    "Draft"
+                } else {
+                    "Ready for review"
+                };
+                self.notice = Some(format!("{prefix}#{} · {status}", pr.number));
+            }
+        } else if let Change::Approval {
             pr, from_reviews, ..
         } = panel.change
         {

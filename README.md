@@ -29,8 +29,10 @@ RELEASING.md maintainer release and recovery instructions
 
 [**Begira**](begira/README.md) shows a PR with inline Mermaid diagrams,
 syntax-highlighted diffs, review threads and CI results in a terminal. Press
-`m` to expand a diagram, `o` to open GitHub, `l` to add a label or `e` to edit the
-description in Neovim. Run
+`D` to switch between draft and ready for review, `m` to expand a diagram,
+`o` to open GitHub, `l` to add a label or `e` to edit the description in Neovim.
+Download the standalone `begira-` archive for your platform from
+[GitHub Releases](https://github.com/enekos/thinking-os-core/releases/latest) or run
 `cargo run --manifest-path begira/Cargo.toml -- demo` to try it offline.
 On macOS, `./begira/install-macos.sh enable` installs the command and enables
 automatic side panes for Claude Code and Codex in Rex. This is separate from

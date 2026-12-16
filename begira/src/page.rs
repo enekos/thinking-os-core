@@ -260,7 +260,15 @@ impl Page {
         } else {
             ("Open", BLUE)
         };
-        let badge = format!(" {state} ").fg(BG).bg(color).bold();
+        let badge =
+            if !info.merged && info.state == "open" && width >= line.width() + state.len() + 6 {
+                format!(" {state} · D ")
+            } else {
+                format!(" {state} ")
+            }
+            .fg(BG)
+            .bg(color)
+            .bold();
         let repo_room = width.saturating_sub(line.width() + badge.width() + 3);
         if repo_room > 1 {
             line.push_span("  ");
