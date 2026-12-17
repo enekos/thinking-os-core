@@ -168,16 +168,7 @@ impl Pr {
     }
 
     pub(crate) fn open_browser(&self) -> Result<Request> {
-        let opener = if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
-        Request::start(
-            Command::new(opener).arg(self.url()),
-            8192,
-            Duration::from_secs(10),
-        )
+        browse(&self.url())
     }
 
     pub(crate) fn gh() -> Command {
@@ -248,6 +239,16 @@ impl Pr {
     }
 }
 
+/// Callers build the URL from validated repository names and escaped paths.
+pub(crate) fn browse(url: &str) -> Result<Request> {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    Request::start(Command::new(opener).arg(url), 8192, Duration::from_secs(10))
+}
+
 // Stream the JSON via an anonymous file. PR text and label names never
 // become shell syntax, command arguments, or a filename interpreted by gh.
 fn send(mut gh: Command, method: &str, payload: Value) -> Result<Request> {
@@ -293,6 +294,10 @@ pub(crate) struct Details {
     pub(crate) additions: u64,
     pub(crate) deletions: u64,
     pub(crate) changed_files: u64,
+    pub(crate) created_at: Option<String>,
+    pub(crate) updated_at: Option<String>,
+    pub(crate) merged_at: Option<String>,
+    pub(crate) closed_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

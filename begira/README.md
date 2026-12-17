@@ -5,7 +5,10 @@ The header groups the title, author, branches and labels above the merge
 status, CI and reviews. As you scroll into the description and diff, the
 status and actions stay visible. Click the PR number or press `o` to open
 the current PR on GitHub. Press `f` or click a file heading to see changed
-paths with per-file totals.
+paths with per-file totals. Below the branches, **Opened** gives the PR's
+age and its creation time in UTC, followed by when it was last updated,
+merged or closed. Click the repository name or press `B` for that
+repository's [dashboard](#repository-dashboard). `q` returns to the PR.
 
 Click the CI or review counts, labels, diagrams and shortcut labels to open
 their controls. Click a file, review or timeline row to open it. Click
@@ -54,6 +57,7 @@ alone. Closed and merged PRs cannot switch draft status.
 | `g` / `G` | Jump to the start or end |
 | `d` | Jump between description and diff |
 | `o` or click the PR number | Open this PR in the browser |
+| `B` or click the repository name | Open the repository's PRs, deployments and tags |
 | Double-click a diff line | Write a private inline comment and start or extend a pending review |
 | `R` | Preview and submit your pending review from the reader or comments list |
 | `D` or click Open / Draft | Convert to draft or mark ready for review |
@@ -88,8 +92,14 @@ local process with a two-second deadline. Begira tries the first eight
 diagrams, up to 8 KiB and 160 lines each. Unsupported, oversized or failed
 layouts fall back to source text.
 
-Diffs use file extensions to highlight code. Fenced code in descriptions,
-drafts and review threads uses the language after the opening fence.
+Diffs use file names and extensions to highlight code. Fenced code in
+descriptions, drafts and review threads uses the language after the opening
+fence. Svelte, Vue and Astro files switch between markup, TypeScript and
+styles at their `<script>` and `<style>` tags or `---` fences. A hunk that
+starts inside a block has no tag to go by, so Begira guesses line by line
+until one appears. zin and Lean have their own rules. Handlebars-style
+templates, `Dockerfile.dev`, `.env.local`, `tsconfig.json`, lockfiles,
+`.rhai`, `.avsc`, `.mdx` and similar names use the closest language.
 Added and removed lines keep their backgrounds. Lines over 2 KiB and
 unrecognized languages use plain text. The browser shortcut uses `open` on
 macOS and `xdg-open` on Linux. In the demo it shows the example URL locally.
@@ -232,34 +242,60 @@ stays fixed. To practice without changing GitHub, run `begira demo`.
 
 ## Repository dashboard
 
-Run `begira board owner/repo` for one live pane. To open a grid of four
-repositories in a new Rex tab, copy the action from [rex-board.lua](rex-board.lua)
-into `~/.config/rex/init.lua`, set the four repository names and ensure
-`begira` is on the terminal's PATH. An absolute binary path also works.
-Run `rex config check` and `rex config reload`, then use `rex do prs`
-inside Rex or choose **Pull requests and deployments** from the palette.
+Run `begira board owner/repo` for one live pane, or press `B` in a PR. To
+open a grid of four repositories in a new Rex tab, copy the action from
+[rex-board.lua](rex-board.lua) into `~/.config/rex/init.lua`, set the four
+repository names and ensure `begira` is on the terminal's PATH. An absolute
+binary path also works. Run `rex config check` and `rex config reload`, then
+use `rex do prs` inside Rex or choose **Pull requests and deployments** from
+the palette.
 
-Each pane lists your own open PRs first, followed by direct review requests
-and the rest of the team. Click the counts at the top to filter the list,
-a PR to read it, or the environment strip to see deployment history.
-Use **q back** to return from a PR to the board.
-**Latest merges** pins the three newest merges in
-the repository below the open list. GitHub's merge time determines their
-order, so a new comment on an older PR won't move it to the top. Press Tab
-to inspect a merge. The colored environment strip shows
-the newest GitHub deployment attempt for each environment in the last
-40 deployments. Each PR row uses the deployment status of its exact head
-commit or, for a merged PR, its merge commit. A release of a later commit
-doesn't prove that GitHub has a deployment record for the PR itself.
+A pane of at least 60 columns and 24 rows shows the full dashboard.
+
+- The header names the default branch with its CI status, head commit and
+  the time since the last push.
+- Each environment has a tile with the version it runs, the age of the
+  newest deployment attempt, the PR that commit belongs to and a dot for
+  each of the last ten attempts, oldest first. Click a tile for that
+  environment's history.
+- The tab bar switches between open PRs, yours, direct review requests,
+  recent merges, deployment history and tags. Click a tab, press `1` to `6`,
+  or move with the left and right arrows.
+- **Latest merges** and **Latest tags** stay pinned below the open list.
+  The tags heading counts the merges that are newer than the latest tag.
+
+Smaller panes keep a dense layout: counts in the header, one line of
+environments and a section title in place of the tabs. Every key still works.
+
+Each PR lists your own open PRs first, followed by direct review requests
+and the rest of the team. `◷ 5d` is the time since the PR was opened: green
+within a day, gold after a week and red after a month. Use **q back** to
+return from a PR to the board. **Latest merges** pins the three newest
+merges. GitHub's merge time determines their order, so a new comment on an
+older PR won't move it to the top. Environments show the newest GitHub
+deployment attempt among the last 60 deployments. Each PR row uses the
+deployment status of its exact head commit or, for a merged PR, its merge
+commit. A release of a later commit doesn't prove that GitHub has a
+deployment record for the PR itself.
+
+**Tags** lists the 30 newest tags by commit date. `◆` marks a tag with a
+GitHub release and `◇` a bare tag. A row shows the release state, the PR
+whose merge commit was tagged when Begira has it, the environments now
+running that tag, the commit and the age of the release. Enter opens the
+release on GitHub.
 
 | Key | Action |
 | --- | --- |
 | `j` / `k`, arrows, Page Up / Page Down, `g` / `G` | Navigate |
+| Left / right arrows, `h` / `l`, `1` to `6` | Switch tabs |
 | Enter / `c` / `o` | Read the PR, open comments, or open GitHub |
 | `T` | Open the selected PR’s timeline |
 | `m` / `v` / `t` | My PRs, direct review requests, or all open PRs |
 | Tab | Toggle the ten most recently merged PRs |
-| `d` | Browse deployment history with environment, status, version, SHA and UTC time |
+| `d` | Deployment history with environment, status, version, PR and UTC time |
+| `e` in deployment history | Cycle through one environment at a time |
+| Enter in deployment history | Read the PR that ends at the deployed commit |
+| `R` | Tags and releases. Enter opens the selected one on GitHub |
 | `r` / `?` / `q` | Refresh, help, or return from a view and close the pane |
 
 The board counts unresolved and resolved inline threads. A `+` marks a
@@ -267,7 +303,8 @@ lower bound when a PR has over 100 threads. Press `c` for the paginated
 review list. A green check means success, a red cross means failure, and a
 dash means no status was reported. Each board refreshes every minute and
 listens for local push notifications. The last successful list stays on
-screen during a refresh.
+screen during a refresh. A board opened from a PR in a Rex pane returns to
+the reader when a new PR is mentioned.
 
 ## Automatic Rex panes
 

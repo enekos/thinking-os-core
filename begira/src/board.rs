@@ -3,9 +3,10 @@ mod data;
 mod view;
 
 use anyhow::{Result, ensure};
-use data::{Card, Snapshot};
+use data::{Card, Deployment, Snapshot, Tag};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::{execute, terminal::SetTitle};
 use std::io::{self, IsTerminal};
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,7 @@ use crate::github::{Pr, REPO, valid_repo};
 use crate::hook::Listener;
 use crate::mouse::{Click, Targets};
 use crate::process::Request;
+use crate::rex::Inbox;
 use crate::ui;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -23,6 +25,26 @@ enum Filter {
     Requested,
     Merged,
 }
+
+/// The tab bar, left to right. Number keys follow this order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tab {
+    Open,
+    Mine,
+    Requested,
+    Merged,
+    Deploys,
+    Tags,
+}
+
+const TABS: [Tab; 6] = [
+    Tab::Open,
+    Tab::Mine,
+    Tab::Requested,
+    Tab::Merged,
+    Tab::Deploys,
+    Tab::Tags,
+];
 
 #[derive(Debug)]
 struct Board {
@@ -37,6 +59,11 @@ struct Board {
     filter: Filter,
     selected: usize,
     history: Option<usize>,
+    /// Deployment history for one environment only.
+    environment: Option<String>,
+    tags: Option<usize>,
+    /// Opened from a PR reader, which owns the terminal and gets it back.
+    nested: bool,
 }
 
 impl Board {
@@ -53,7 +80,123 @@ impl Board {
             filter: Filter::Open,
             selected: 0,
             history: None,
+            environment: None,
+            tags: None,
+            nested: false,
         }
+    }
+
+    fn tab(&self) -> Tab {
+        if self.history.is_some() {
+            return Tab::Deploys;
+        }
+        if self.tags.is_some() {
+            return Tab::Tags;
+        }
+        match self.filter {
+            Filter::Open => Tab::Open,
+            Filter::Mine => Tab::Mine,
+            Filter::Requested => Tab::Requested,
+            Filter::Merged => Tab::Merged,
+        }
+    }
+
+    fn show(&mut self, tab: Tab) {
+        self.history = None;
+        self.tags = None;
+        self.environment = None;
+        self.selected = 0;
+        match tab {
+            Tab::Open => self.filter = Filter::Open,
+            Tab::Mine => self.filter = Filter::Mine,
+            Tab::Requested => self.filter = Filter::Requested,
+            Tab::Merged => self.filter = Filter::Merged,
+            Tab::Deploys => self.history = Some(0),
+            Tab::Tags => self.tags = Some(0),
+        }
+    }
+
+    /// Deployment attempts, newest first, for the chosen environment.
+    fn rollouts(&self) -> Vec<&Deployment> {
+        self.snapshot
+            .as_ref()
+            .and_then(|s| s.deployments.as_ref())
+            .map(|rows| {
+                rows.iter()
+                    .filter(|d| {
+                        self.environment
+                            .as_ref()
+                            .is_none_or(|env| *env == d.environment)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn releases(&self) -> &[Tag] {
+        self.snapshot.as_ref().map_or(&[], |s| &s.tags.rows)
+    }
+
+    /// Cycle All → each environment → All.
+    fn next_environment(&mut self) {
+        let Some(data) = &self.snapshot else {
+            return;
+        };
+        let names = data
+            .deployments
+            .as_deref()
+            .map(data::latest)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|d| d.environment.clone())
+            .collect::<Vec<_>>();
+        let next = match &self.environment {
+            None => 0,
+            Some(env) => names.iter().position(|n| n == env).map_or(0, |i| i + 1),
+        };
+        self.environment = names.get(next).cloned();
+        self.history = Some(0);
+    }
+
+    /// The PR whose head or merge commit a deployment or tag points at.
+    fn pull_at(&self, sha: &str) -> Option<&Card> {
+        let data = self.snapshot.as_ref()?;
+        data.merged
+            .iter()
+            .map(|m| &m.card)
+            .chain(&data.open)
+            .find(|p| p.sha() == Some(sha))
+    }
+
+    fn browse(&mut self, url: &str) {
+        if self.browser.is_none() {
+            match crate::github::browse(url) {
+                Ok(request) => self.browser = Some(request),
+                Err(err) => self.message = Some(err.to_string()),
+            }
+        }
+    }
+
+    fn read(
+        &mut self,
+        number: std::num::NonZeroU64,
+        start: ui::Start,
+        terminal: &mut DefaultTerminal,
+        listener: Option<&Listener>,
+    ) -> Result<()> {
+        let pr = Pr {
+            repo: self.repo.clone(),
+            number,
+            review_id: None,
+        };
+        // Don't leave a child blocked on a full pipe while reading.
+        self.request = None;
+        ui::inspect(terminal, pr, start, listener)?;
+        if self.nested {
+            execute!(io::stdout(), SetTitle(&self.repo))?;
+        }
+        self.next = Instant::now();
+        Ok(())
     }
 
     fn cards(&self) -> Vec<&Card> {
@@ -84,13 +227,13 @@ impl Board {
             .iter()
             .position(|p| Some(p.number) == number)
             .unwrap_or_else(|| self.selected.min(cards.len().saturating_sub(1)));
+        let rollouts = self.rollouts().len();
         if let Some(cursor) = &mut self.history {
-            *cursor = (*cursor).min(
-                self.snapshot
-                    .as_ref()
-                    .and_then(|s| s.deployments.as_ref())
-                    .map_or(0, |v| v.len().saturating_sub(1)),
-            );
+            *cursor = (*cursor).min(rollouts.saturating_sub(1));
+        }
+        let tags = self.releases().len();
+        if let Some(cursor) = &mut self.tags {
+            *cursor = (*cursor).min(tags.saturating_sub(1));
         }
         self.message = None;
     }
@@ -149,16 +292,18 @@ impl Board {
             self.help = !self.help;
             return Ok(true);
         }
-        let last = if self.history.is_some() {
-            self.snapshot
-                .as_ref()
-                .and_then(|s| s.deployments.as_ref())
-                .map_or(0, |v| v.len())
-                .saturating_sub(1)
-        } else {
-            self.cards().len().saturating_sub(1)
+        let tab = self.tab();
+        let last = match tab {
+            Tab::Deploys => self.rollouts().len(),
+            Tab::Tags => self.releases().len(),
+            _ => self.cards().len(),
+        }
+        .saturating_sub(1);
+        let cursor = match (&mut self.history, &mut self.tags) {
+            (Some(cursor), _) | (None, Some(cursor)) => cursor,
+            (None, None) => &mut self.selected,
         };
-        let cursor = self.history.as_mut().unwrap_or(&mut self.selected);
+        let at = *cursor;
         match key {
             KeyCode::Char('j') | KeyCode::Down => *cursor = (*cursor + 1).min(last),
             KeyCode::Char('k') | KeyCode::Up => *cursor = cursor.saturating_sub(1),
@@ -167,11 +312,54 @@ impl Board {
             KeyCode::Char('g') | KeyCode::Home => *cursor = 0,
             KeyCode::Char('G') | KeyCode::End => *cursor = last,
             KeyCode::Char('r') => self.next = Instant::now(),
-            KeyCode::Char('d' | 'q') | KeyCode::Esc if self.history.is_some() => {
-                self.history = None
+            KeyCode::Char(n @ '1'..='6') => {
+                if let Some(tab) = TABS.get(usize::from(n as u8 - b'1')) {
+                    self.show(*tab);
+                }
             }
-            KeyCode::Char('d') => self.history = Some(0),
+            KeyCode::Right | KeyCode::Left | KeyCode::Char('l' | 'h') => {
+                let now = TABS.iter().position(|t| *t == tab).unwrap_or_default();
+                let step = if matches!(key, KeyCode::Right | KeyCode::Char('l')) {
+                    1
+                } else {
+                    TABS.len() - 1
+                };
+                self.show(TABS[(now + step) % TABS.len()]);
+            }
+            KeyCode::Char('e') if tab == Tab::Deploys => self.next_environment(),
+            KeyCode::Char('d') if tab == Tab::Deploys => self.show(Tab::Open),
+            KeyCode::Char('R') if tab == Tab::Tags => self.show(Tab::Open),
+            KeyCode::Char('q') | KeyCode::Esc if matches!(tab, Tab::Deploys | Tab::Tags) => {
+                self.show(Tab::Open)
+            }
+            KeyCode::Char('d') => self.show(Tab::Deploys),
+            KeyCode::Char('R') => self.show(Tab::Tags),
             KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
+            KeyCode::Enter | KeyCode::Char('o') if tab == Tab::Tags => {
+                if let Some(tag) = self.releases().get(at) {
+                    let url = format!(
+                        "https://github.com/{}/releases/tag/{}",
+                        self.repo,
+                        escape(&tag.name)
+                    );
+                    self.browse(&url);
+                }
+            }
+            KeyCode::Char('o') if tab == Tab::Deploys => {
+                let url = format!("https://github.com/{}/deployments", self.repo);
+                self.browse(&url);
+            }
+            KeyCode::Enter if tab == Tab::Deploys => {
+                let number = self
+                    .rollouts()
+                    .get(at)
+                    .and_then(|d| self.pull_at(&d.commit_oid))
+                    .map(|card| card.number);
+                match number {
+                    Some(number) => self.read(number, ui::Start::Reader, terminal, listener)?,
+                    None => self.message = Some("No listed PR ends at this commit".into()),
+                }
+            }
             KeyCode::Char('m' | 'v' | 't') | KeyCode::Tab => {
                 let next = match key {
                     KeyCode::Char('m') => Filter::Mine,
@@ -179,38 +367,28 @@ impl Board {
                     KeyCode::Tab => Filter::Merged,
                     _ => Filter::Open,
                 };
-                self.history = None;
-                self.filter = if self.filter == next {
-                    Filter::Open
-                } else {
+                let next = if tab == Tab::Deploys || tab == Tab::Tags || self.filter != next {
                     next
+                } else {
+                    Filter::Open
                 };
-                self.selected = 0;
+                self.show(Tab::Open);
+                self.filter = next;
             }
-            KeyCode::Enter | KeyCode::Char('c' | 'o' | 'T') if self.history.is_none() => {
-                if let Some(card) = self.cards().get(self.selected) {
-                    let pr = Pr {
-                        repo: self.repo.clone(),
-                        number: card.number,
-                        review_id: None,
-                    };
+            KeyCode::Enter | KeyCode::Char('c' | 'o' | 'T')
+                if !matches!(tab, Tab::Deploys | Tab::Tags) =>
+            {
+                if let Some(number) = self.cards().get(self.selected).map(|card| card.number) {
                     if key == KeyCode::Char('o') {
-                        if self.browser.is_none() {
-                            match pr.open_browser() {
-                                Ok(request) => self.browser = Some(request),
-                                Err(err) => self.message = Some(err.to_string()),
-                            }
-                        }
+                        let url = format!("https://github.com/{}/pull/{number}", self.repo);
+                        self.browse(&url);
                     } else {
-                        // Don't leave a child blocked on a full pipe while reading.
-                        self.request = None;
                         let start = match key {
                             KeyCode::Char('c') => ui::Start::Reviews,
                             KeyCode::Char('T') => ui::Start::Timeline,
                             _ => ui::Start::Reader,
                         };
-                        ui::inspect(terminal, pr, start, listener)?;
-                        self.next = Instant::now();
+                        self.read(number, start, terminal, listener)?;
                     }
                 }
             }
@@ -223,12 +401,28 @@ impl Board {
         match action {
             Click::Key(key) => Some(key),
             Click::Select(i) => {
-                if let Some(cursor) = &mut self.history {
+                if let Some(cursor) = self.history.as_mut().or(self.tags.as_mut()) {
                     *cursor = i;
                     return None;
                 }
                 self.selected = i;
                 Some(KeyCode::Enter)
+            }
+            Click::Environment(i) => {
+                let name = self
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.deployments.as_deref())
+                    .map(data::latest)
+                    .and_then(|rows| rows.get(i).map(|d| d.environment.clone()));
+                self.show(Tab::Deploys);
+                self.environment = name;
+                None
+            }
+            Click::Tag(i) => {
+                self.show(Tab::Tags);
+                self.tags = Some(i);
+                None
             }
             Click::Merge(i) => {
                 self.filter = Filter::Merged;
@@ -239,16 +433,23 @@ impl Board {
         }
     }
 
-    fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
-        let _mouse = ui::Mouse::capture()?;
+    /// Returns the PRs mentioned in Rex while the board had the pane.
+    fn run(
+        &mut self,
+        terminal: &mut DefaultTerminal,
+        listener: Option<&Listener>,
+        inbox: Option<&Inbox>,
+    ) -> Result<Vec<Pr>> {
         let mut targets = Targets::default();
-        let listener = Listener::bind().ok();
         let mut dirty = true;
         loop {
-            if listener
-                .as_ref()
-                .is_some_and(|l| l.pending_repo(&self.repo))
-            {
+            if let Some(inbox) = inbox {
+                let mentioned = inbox.receive()?;
+                if !mentioned.is_empty() {
+                    return Ok(mentioned);
+                }
+            }
+            if listener.is_some_and(|l| l.pending_repo(&self.repo)) {
                 self.next = Instant::now();
             }
             dirty |= self.poll();
@@ -267,7 +468,7 @@ impl Board {
                     Event::Key(k) if k.kind != KeyEventKind::Release => {
                         if k.code == KeyCode::Char('c')
                             && k.modifiers.contains(KeyModifiers::CONTROL)
-                            || !self.key(k.code, terminal, listener.as_ref())?
+                            || !self.key(k.code, terminal, listener)?
                         {
                             break;
                         }
@@ -277,7 +478,7 @@ impl Board {
                             continue;
                         };
                         if let Some(key) = self.click(action)
-                            && !self.key(key, terminal, listener.as_ref())?
+                            && !self.key(key, terminal, listener)?
                         {
                             break;
                         }
@@ -288,8 +489,34 @@ impl Board {
                 dirty = true;
             }
         }
-        Ok(())
+        Ok(vec![])
     }
+}
+
+/// Tag names may hold characters that end a URL path.
+fn escape(name: &str) -> String {
+    name.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// The repository behind a PR that is already on screen. The reader keeps
+/// mouse capture and the push listener.
+pub(crate) fn nested(
+    terminal: &mut DefaultTerminal,
+    repo: &str,
+    listener: Option<&Listener>,
+    inbox: Option<&Inbox>,
+) -> Result<Vec<Pr>> {
+    let mut board = Board::new(repo);
+    board.nested = true;
+    execute!(io::stdout(), SetTitle(repo))?;
+    board.run(terminal, listener, inbox)
 }
 
 pub(crate) fn run(repo: &str) -> Result<()> {
@@ -301,7 +528,13 @@ pub(crate) fn run(repo: &str) -> Result<()> {
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "Open the board in an interactive terminal"
     );
-    ratatui::run(|terminal| Board::new(repo).run(terminal))
+    ratatui::run(|terminal| {
+        let _mouse = ui::Mouse::capture()?;
+        let listener = Listener::bind().ok();
+        Board::new(repo)
+            .run(terminal, listener.as_ref(), None)
+            .map(drop)
+    })
 }
 
 #[cfg(test)]

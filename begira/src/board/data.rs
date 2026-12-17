@@ -53,12 +53,97 @@ pub(super) struct Deployment {
     pub created_at: String,
     pub latest_status: Option<Status>,
     #[serde(rename = "ref")]
-    tag: Option<Tag>,
+    tag: Option<RefName>,
 }
 
 #[derive(Debug, Deserialize)]
-struct Tag {
+struct RefName {
     name: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Release {
+    tag_name: String,
+    pub name: Option<String>,
+    #[serde(default)]
+    pub is_draft: bool,
+    #[serde(default)]
+    pub is_prerelease: bool,
+    #[serde(default)]
+    pub is_latest: bool,
+    published_at: Option<String>,
+}
+
+// An annotated tag points at a tag object, which points at the commit.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Point {
+    oid: String,
+    committed_date: Option<String>,
+    target: Option<Box<Point>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TagRef {
+    name: String,
+    target: Option<Point>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TagPage {
+    #[serde(rename = "totalCount")]
+    total: usize,
+    nodes: Vec<TagRef>,
+}
+
+#[derive(Debug)]
+pub(super) struct Tag {
+    pub name: String,
+    pub oid: String,
+    committed: Option<String>,
+    pub release: Option<Release>,
+}
+
+impl Tag {
+    /// Publication of the release, or the commit date of a bare tag.
+    pub fn date(&self) -> Option<&str> {
+        self.release
+            .as_ref()
+            .and_then(|r| r.published_at.as_deref())
+            .or(self.committed.as_deref())
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Tags {
+    /// The repository can hold thousands. Only the newest are listed.
+    pub total: usize,
+    pub rows: Vec<Tag>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BranchTarget {
+    oid: Option<String>,
+    committed_date: Option<String>,
+    status_check_rollup: Option<Rollup>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BranchRef {
+    name: String,
+    target: Option<BranchTarget>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct About {
+    pub description: Option<String>,
+    pub archived: bool,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    pub pushed: Option<String>,
+    pub ci: Option<String>,
 }
 
 impl Deployment {
@@ -73,12 +158,17 @@ impl Deployment {
             .as_ref()
             .map_or("UNREPORTED", |s| &s.state)
     }
-    pub fn time(&self) -> String {
-        let utc = self
-            .latest_status
+    pub fn at(&self) -> &str {
+        self.latest_status
             .as_ref()
-            .map_or(&self.created_at, |s| &s.created);
-        utc.get(5..16).unwrap_or_default().replace('T', " ")
+            .map_or(&self.created_at, |s| &s.created)
+    }
+    pub fn time(&self) -> String {
+        self.at().get(5..16).unwrap_or_default().replace('T', " ")
+    }
+    /// Deployed from this tag, or from the commit the tag names.
+    pub fn of(&self, tag: &Tag) -> bool {
+        self.commit_oid == tag.oid || self.tag.as_ref().is_some_and(|r| r.name == tag.name)
     }
 }
 
@@ -125,6 +215,7 @@ pub(super) struct Card {
     review_decision: Option<String>,
     latest_reviews: Nodes<Rollup>,
     pub head_ref_name: String,
+    pub created_at: Option<String>,
     author: Option<User>,
     review_threads: Threads,
     review_requests: Option<Nodes<Reviewer>>,
@@ -216,10 +307,49 @@ struct MergePage {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Repository {
     open: Open,
     merged: MergePage,
     deployments: Option<Nodes<Deployment>>,
+    description: Option<String>,
+    #[serde(default)]
+    is_archived: bool,
+    default_branch_ref: Option<BranchRef>,
+    tags: Option<TagPage>,
+    releases: Option<Nodes<Release>>,
+}
+
+fn tags(page: Option<TagPage>, releases: Option<Nodes<Release>>) -> Tags {
+    let Some(page) = page else {
+        return Tags::default();
+    };
+    let mut releases = releases.map(|r| r.nodes).unwrap_or_default();
+    let rows = page
+        .nodes
+        .into_iter()
+        .filter_map(|node| {
+            let target = node.target?;
+            let commit = match target.target {
+                Some(inner) => *inner,
+                None => target,
+            };
+            let release = releases
+                .iter()
+                .position(|r| r.tag_name == node.name)
+                .map(|i| releases.swap_remove(i));
+            Some(Tag {
+                name: node.name,
+                oid: commit.oid,
+                committed: commit.committed_date,
+                release,
+            })
+        })
+        .collect();
+    Tags {
+        total: page.total,
+        rows,
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -235,9 +365,24 @@ pub(super) struct Snapshot {
     pub merged: Vec<Merge>,
     cursor: Option<String>,
     pub deployments: Option<Vec<Deployment>>,
+    pub tags: Tags,
+    pub about: About,
 }
 
 impl Snapshot {
+    /// Merges newer than the latest tag, and whether older ones may exist
+    /// beyond the merge history kept here.
+    pub fn unreleased(&self) -> Option<(usize, bool)> {
+        let tag = self.tags.rows.first()?;
+        let cut = tag.committed.as_deref()?;
+        let count = self
+            .merged
+            .iter()
+            .filter(|m| m.merged_at.as_str() > cut && m.card.sha() != Some(tag.oid.as_str()))
+            .count();
+        Some((count, count == MERGE_HISTORY))
+    }
+
     fn append_merges(&mut self, page: MergePage) -> Result<()> {
         // GitHub orders this connection by update time. An old PR can move
         // ahead of a recent merge when someone adds a comment. A merge time
@@ -351,14 +496,30 @@ pub(super) fn parse(raw: &str) -> Result<Snapshot> {
             ensure!(seen.insert(pr.number), "PRs changed during refresh");
             open.push(pr);
         }
-        first.get_or_insert((
-            viewer.login,
-            repository.merged,
-            repository.deployments.map(|d| d.nodes),
-        ));
+        if first.is_none() {
+            let branch = repository.default_branch_ref;
+            let target = branch.as_ref().and_then(|b| b.target.as_ref());
+            let about = About {
+                description: repository.description.filter(|d| !d.trim().is_empty()),
+                archived: repository.is_archived,
+                head: target.and_then(|t| t.oid.clone()),
+                pushed: target.and_then(|t| t.committed_date.clone()),
+                ci: target
+                    .and_then(|t| t.status_check_rollup.as_ref())
+                    .map(|s| s.state.clone()),
+                branch: branch.map(|b| b.name),
+            };
+            first = Some((
+                viewer.login,
+                repository.merged,
+                repository.deployments.map(|d| d.nodes),
+                tags(repository.tags, repository.releases),
+                about,
+            ));
+        }
     }
     ensure!(Some(open.len()) == expected, "Incomplete list of open PRs");
-    let (viewer, merged, deployments) = first.context("No repository data")?;
+    let (viewer, merged, deployments, tags, about) = first.context("No repository data")?;
     open.sort_by_key(|p| {
         (
             p.author() != viewer,
@@ -373,6 +534,8 @@ pub(super) fn parse(raw: &str) -> Result<Snapshot> {
         merged: Vec::new(),
         cursor: None,
         deployments,
+        tags,
+        about,
     };
     snapshot.append_merges(merged)?;
     Ok(snapshot)

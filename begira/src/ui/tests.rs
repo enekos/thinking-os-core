@@ -833,6 +833,7 @@ fn merge_control_follows_the_summary_and_stays_above_the_diff() -> Result<()> {
                 "2 files",
                 "Keep the last",
                 "abc12345",
+                "◷ Opened 3 days ago  ·  18 Mar 09:30 UTC  ·  Updated 23h ago",
                 "ready for review",
                 "Optional CI running",
                 "2 unresolved",
@@ -1230,5 +1231,27 @@ fn readiness_is_unavailable_for_closed_merged_or_missing_prs() -> Result<()> {
     press(&mut app, KeyCode::Char('D'))?;
     assert!(matches!(app.overlay, Overlay::None));
     assert!(app.notice.is_some());
+    Ok(())
+}
+
+#[test]
+fn the_repository_name_opens_its_board_and_returns_to_the_one_that_opened_it() -> Result<()> {
+    let mut app = demo()?;
+    let screen = render(&mut app, 80, 24)?;
+    click_text(&mut app, &screen, "acme/harbor")?;
+    assert!(!app.wants_board);
+    assert!(app.notice.as_deref().is_some_and(|n| n.contains("Demo")));
+    app.demo = false;
+    click_text(&mut app, &screen, "acme/harbor")?;
+    assert!(app.wants_board);
+    app.wants_board = false;
+    app.from_board = true;
+    assert!(!app.key(KeyCode::Char('B'))?);
+    // A panel over the header must not leave the name clickable.
+    app.from_board = false;
+    press(&mut app, KeyCode::Char('c'))?;
+    let reviews = render(&mut app, 80, 24)?;
+    click_text(&mut app, &reviews, "acme/harbor")?;
+    assert!(!app.wants_board);
     Ok(())
 }

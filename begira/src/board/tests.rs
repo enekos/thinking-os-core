@@ -15,6 +15,7 @@ fn pr(number: u64, author: &str, requested: bool) -> Value {
         json!([{"requestedReviewer":{}}])
     };
     json!({"number":number,"title":"Fix cache expiry","author":{"login":author},"headRefName":"fix/cache","isDraft":false,
+        "createdAt":"2026-03-12T08:00:00Z",
         "reviewDecision":null,"latestReviews":{"nodes":[{"state":"COMMENTED"}]},
         "reviewThreads":{"totalCount":3,"nodes":[{"isResolved":true},{"isResolved":false},{"isResolved":false}]},
         "reviewRequests":{"nodes":requests},
@@ -29,6 +30,13 @@ pub(super) fn page(total: usize, nodes: Value) -> Value {
     merged["updatedAt"] = merged["mergedAt"].clone();
     merged["mergeCommit"] = json!({"oid":"ffffffff", "deployments":{"nodes":[deployment("production","ffffffff","FAILURE")]}});
     json!({"data":{"viewer":{"login":"devon"},"repository":{
+        "description":"Release cache for the harbor fleet","isArchived":false,
+        "defaultBranchRef":{"name":"main","target":{"oid":"ffffffff00","committedDate":"2026-03-21T09:00:00Z","statusCheckRollup":{"state":"SUCCESS"}}},
+        "tags":{"totalCount":41,"nodes":[
+            {"name":"v2.1","target":{"oid":"tagobject","target":{"oid":"ffffffff","committedDate":"2026-03-20T11:00:00Z"}}},
+            {"name":"v2.0","target":{"oid":"aaaaaaaa","committedDate":"2026-03-01T11:00:00Z"}},
+            {"name":"nightly","target":null}]},
+        "releases":{"nodes":[{"tagName":"v2.1","name":"Harbor 2.1","isDraft":false,"isPrerelease":false,"isLatest":true,"publishedAt":"2026-03-20T12:00:00Z"}]},
         "open":{"totalCount":total,"nodes":nodes}, "merged":{"nodes":[merged],"pageInfo":{"more":false,"cursor":null}},
         "deployments":{"nodes":[deployment("production","ffffffff","FAILURE"),deployment("production","aaaaaaaa","SUCCESS"),deployment("dev","aaaaaaaabbbb","SUCCESS")]}
     }}})
@@ -200,5 +208,95 @@ fn board_targets_follow_visible_cards_and_filters() -> Result<()> {
     assert_eq!(b.selected, 1);
     assert_eq!(hit(5, 13), Some(Click::Merge(0)));
     assert_eq!(hit(4, 14), Some(Click::Key(KeyCode::Enter)));
+    Ok(())
+}
+
+#[test]
+fn a_tall_pane_shows_environment_tiles_tabs_ages_and_tags() -> Result<()> {
+    let mut b = Board::new("acme/harbor");
+    b.apply(data::parse(
+        &json!([page(2, json!([pr(4, "devon", false), pr(5, "sam", true)]))]).to_string(),
+    )?);
+    let view = render(&b, 96, 30)?;
+    println!("{view}");
+    for text in [
+        "harbor   acme  ·  main ✓ fffffff  ·  pushed 3h ago",
+        "Release cache for the harbor fleet",
+        "╭ ✓ dev ",
+        "╭ ✕ prod ",
+        "v2.1",
+        " Open 2   Mine 1   Requested 1   Merged   Deploys   Tags 41",
+        "◷ 9d  you",
+        "◷ 9d  @sam",
+        "opened 12 Mar",
+        "Latest tags",
+        "Nothing merged since · R all",
+        "◆ v2.1",
+        "Latest",
+        "✕prod",
+        "◇ v2.0",
+        "2w ago",
+    ] {
+        assert!(view.contains(text), "{text} missing in\n{view}");
+    }
+    // An annotated tag resolves to its commit. A tag of something else is skipped.
+    assert_eq!(b.releases().len(), 2);
+    b.show(Tab::Tags);
+    let tags = render(&b, 96, 30)?;
+    println!("{tags}");
+    assert!(tags.contains("› ◆ v2.1") && tags.contains("#6") && tags.contains("Harbor 2.1"));
+    assert!(tags.contains("20 Mar 12:00 UTC") && tags.contains(" Tags 41 "));
+    b.show(Tab::Deploys);
+    b.next_environment();
+    let deploys = render(&b, 96, 30)?;
+    println!("{deploys}");
+    assert_eq!(b.environment.as_deref(), Some("dev"));
+    assert_eq!(b.rollouts().len(), 1);
+    assert!(deploys.contains("› ✓ dev") && !deploys.contains("✕ prod    failure"));
+    b.next_environment();
+    assert_eq!(b.rollouts().len(), 2);
+    b.next_environment();
+    assert_eq!(b.environment, None);
+    Ok(())
+}
+
+#[test]
+fn tabs_tiles_and_pinned_tags_are_clickable_and_keys_cycle() -> Result<()> {
+    use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let mut b = Board::new("acme/harbor");
+    b.apply(data::parse(
+        &json!([page(1, json!([pr(4, "devon", false)]))]).to_string(),
+    )?);
+    let mut t = Terminal::new(TestBackend::new(96, 30))?;
+    let mut targets = Targets::default();
+    t.draw(|f| b.draw(f, &mut targets))?;
+    let view = render(&b, 96, 30)?;
+    let at = |text: &str| -> Result<(u16, u16)> {
+        let (row, line) = view
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains(text))
+            .context("missing text")?;
+        let column = line.split(text).next().unwrap_or_default().chars().count();
+        Ok((u16::try_from(column + 1)?, u16::try_from(row)?))
+    };
+    let hit = |(column, row): (u16, u16)| {
+        targets.hit(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::empty(),
+        })
+    };
+    assert_eq!(hit(at("Tags 41")?), Some(Click::Key(KeyCode::Char('6'))));
+    assert_eq!(hit(at("Merged")?), Some(Click::Key(KeyCode::Char('4'))));
+    assert_eq!(hit(at("✕ prod")?), Some(Click::Environment(1)));
+    assert_eq!(hit(at("◇ v2.0")?), Some(Click::Tag(1)));
+    assert_eq!(b.click(Click::Environment(1)), None);
+    assert_eq!(b.tab(), Tab::Deploys);
+    assert_eq!(b.environment.as_deref(), Some("production"));
+    assert_eq!(b.click(Click::Tag(1)), None);
+    assert_eq!((b.tab(), b.tags), (Tab::Tags, Some(1)));
+    assert_eq!(escape("release/v1 #2"), "release/v1%20%232");
     Ok(())
 }

@@ -22,6 +22,8 @@ pub(crate) enum Click {
     Resolution(usize),
     Diagram(usize),
     Merge(usize),
+    Environment(usize),
+    Tag(usize),
 }
 
 #[derive(Debug, Default)]
