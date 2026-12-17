@@ -43,7 +43,11 @@ fn env(name: &str) -> &str {
     }
 }
 
-fn environments(events: Option<&[Deployment]>, width: usize) -> Row {
+/// `None` while the catalog loads, `Some(None)` when it cannot be read.
+fn environments(events: Option<Option<&[Deployment]>>, width: usize) -> Row {
+    let Some(events) = events else {
+        return Line::from(" Loading deployments…".fg(MUTED));
+    };
     let Some(events) = events else {
         return Line::from(" Deployments unavailable".fg(GOLD));
     };
@@ -358,18 +362,20 @@ fn tile(
     frame.render_widget(trend, line(2));
 }
 
-const HINTS: [&str; 5] = [
-    "↵ read  c reviews  T timeline  d deploys  R tags  m mine  v requests  ←→ tabs  ?",
-    "↵ read  c reviews  T timeline  d deploys  R tags  m mine  Tab  ?",
-    "↵ read  c  T timeline  d deploys  R tags  m  Tab  ?",
-    "↵ read  c  T timeline  d  m  Tab  ?",
+const HINTS: [&str; 6] = [
+    "↵ read  c reviews  T timeline  d deploys  R tags  m mine  v requests  / repos  ←→ tabs  ?",
+    "↵ read  c reviews  T timeline  d deploys  R tags  m mine  / repos  Tab  ?",
+    "↵ read  c  T timeline  d deploys  R tags  m  / repos  ?",
+    "↵ read  c  T timeline  d  m  /  Tab  ?",
+    "↵ read  c  d  m  /  ?",
     "↵ read  c  d  m  ?",
 ];
-const NESTED_HINTS: [&str; 5] = [
-    "q back  ↵ read  c reviews  T timeline  d deploys  R tags  m mine  ←→ tabs  ?",
-    "q back  ↵ read  c reviews  T timeline  d deploys  R tags  m  ?",
-    "q back  ↵ read  c  T timeline  d deploys  R tags  ?",
-    "q back  ↵ read  c  T  d  R  ?",
+const NESTED_HINTS: [&str; 6] = [
+    "q back  ↵ read  c reviews  T timeline  d deploys  R tags  m mine  / repos  ←→ tabs  ?",
+    "q back  ↵ read  c reviews  T timeline  d deploys  R tags  m  / repos  ?",
+    "q back  ↵ read  c  T timeline  d deploys  R tags  /  ?",
+    "q back  ↵ read  c  T  d  R  /  ?",
+    "q back  ↵ read  /  ?",
     "q back  ↵ read  ?",
 ];
 
@@ -440,7 +446,14 @@ impl Board {
                 ),
                 Tab::Merged => ("Merged", None, MUTED),
                 Tab::Deploys => ("Deploys", None, MUTED),
-                Tab::Tags => ("Tags", Some(data.tags.total).filter(|n| *n > 0), MUTED),
+                Tab::Tags => (
+                    "Tags",
+                    self.catalog
+                        .as_ref()
+                        .map(|c| c.tags.total)
+                        .filter(|n| *n > 0),
+                    MUTED,
+                ),
             };
             match count.filter(|_| counts || tab == active) {
                 Some(n) => (format!("{name} {}", compact(n)), color),
@@ -481,10 +494,10 @@ impl Board {
     }
 
     /// Returns the rows used.
-    fn tiles(&self, frame: &mut Frame, data: &Snapshot, top: u16, targets: &mut Targets) -> u16 {
+    fn tiles(&self, frame: &mut Frame, top: u16, targets: &mut Targets) -> u16 {
         let area = frame.area();
         let width = area.width - 2;
-        let Some(events) = data.deployments.as_deref().filter(|e| !e.is_empty()) else {
+        let Some(events) = self.deployments().filter(|e| !e.is_empty()) else {
             return 0;
         };
         let live = latest(events);
@@ -510,6 +523,17 @@ impl Board {
     }
 
     pub(super) fn draw(&self, frame: &mut Frame, targets: &mut Targets) {
+        self.draw_board(frame, targets);
+        let area = frame.area();
+        if let Some(picker) = &self.picker
+            && area.height > 2
+        {
+            let rect = Rect::new(0, 1, area.width, area.height - 1);
+            picker.draw(frame, rect, &self.directory, &self.repo, targets);
+        }
+    }
+
+    fn draw_board(&self, frame: &mut Frame, targets: &mut Targets) {
         let area = frame.area();
         frame.render_widget(Block::default().bg(BG).fg(INK), area);
         if area.width < 22 || area.height < 7 {
@@ -549,7 +573,7 @@ impl Board {
                 }
             }
         }
-        let sync = if self.request.is_some() {
+        let sync = if self.syncing() {
             "↻ Sync".fg(BLUE)
         } else if self.message.is_some() {
             "! Stale".fg(RED)
@@ -582,6 +606,7 @@ impl Board {
                 "  t / Tab   Open / recently merged",
                 "  d         Deployment history · e one environment",
                 "  R         Tags and releases",
+                "  /         Open another repository",
                 "  r         Refresh now",
                 "  q         Back or close this pane",
                 "  ◷ age     Time since the PR was opened",
@@ -601,13 +626,13 @@ impl Board {
                 .message
                 .as_deref()
                 .map(clean)
-                .unwrap_or_else(|| "Loading pull requests, deployments and tags…".into());
+                .unwrap_or_else(|| "Loading pull requests…".into());
             frame.render_widget(text.fg(MUTED), row(2));
             let bar = row(area.height - 1);
             let keys = if self.nested {
-                "r retry  q back"
+                "r retry  / repos  q back"
             } else {
-                "r retry  q close"
+                "r retry  / repos  q close"
             };
             frame.render_widget(targets.shortcuts(bar, keys), bar);
             return;
@@ -621,13 +646,17 @@ impl Board {
             top += 1;
         }
         let tiles = if rich {
-            self.tiles(frame, data, top, targets)
+            self.tiles(frame, top, targets)
         } else {
             0
         };
         if tiles == 0 {
             frame.render_widget(
-                environments(data.deployments.as_deref(), width).bg(PANEL),
+                environments(
+                    self.catalog.as_ref().map(|c| c.deployments.as_deref()),
+                    width,
+                )
+                .bg(PANEL),
                 row(top),
             );
             targets.bind(row(top), Click::Key(KeyCode::Char('d')));
@@ -637,8 +666,8 @@ impl Board {
         let cards = self.cards();
         let tab = self.tab();
         let rollouts = self.rollouts();
-        let tags = &data.tags.rows;
-        let live = data.deployments.as_deref().map(latest).unwrap_or_default();
+        let tags = self.releases();
+        let live = self.deployments().map(latest).unwrap_or_default();
         let (index, count, step) = match tab {
             Tab::Deploys => (self.history.unwrap_or_default(), rollouts.len(), 1),
             Tab::Tags => (self.tags.unwrap_or_default(), tags.len(), 1),
@@ -675,7 +704,7 @@ impl Board {
             };
             if pinned.len() > 0 {
                 bottom -= 1 + u16::try_from(pinned.len()).unwrap_or_default();
-                let hint = match data.unreleased() {
+                let hint = match self.unreleased() {
                     Some((0, _)) => "Nothing merged since · R all".to_owned(),
                     Some((n, more)) => {
                         format!("{n}{} merged since · R all", if more { "+" } else { "" })
@@ -716,7 +745,8 @@ impl Board {
             .min(count.saturating_sub(capacity));
         if count == 0 {
             let message = match tab {
-                Tab::Deploys if data.deployments.is_none() => "Deployments unavailable",
+                Tab::Deploys | Tab::Tags if self.catalog.is_none() => "Loading…",
+                Tab::Deploys if self.deployments().is_none() => "Deployments unavailable",
                 Tab::Deploys => "No deployments reported",
                 Tab::Tags => "No tags in this repository",
                 _ => "No PRs in this view",

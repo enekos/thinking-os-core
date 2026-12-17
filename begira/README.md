@@ -278,7 +278,8 @@ deployment status of its exact head commit or, for a merged PR, its merge
 commit. A release of a later commit doesn't prove that GitHub has a
 deployment record for the PR itself.
 
-**Tags** lists the 30 newest tags by commit date. `◆` marks a tag with a
+**Tags** lists the 30 newest tags by commit date. Until you open it, the
+board fetches only the three pinned tags. `◆` marks a tag with a
 GitHub release and `◇` a bare tag. A row shows the release state, the PR
 whose merge commit was tagged when Begira has it, the environments now
 running that tag, the commit and the age of the release. Enter opens the
@@ -296,6 +297,7 @@ release on GitHub.
 | `e` in deployment history | Cycle through one environment at a time |
 | Enter in deployment history | Read the PR that ends at the deployed commit |
 | `R` | Tags and releases. Enter opens the selected one on GitHub |
+| `/` | Search every repository you can open and switch the board to it |
 | `r` / `?` / `q` | Refresh, help, or return from a view and close the pane |
 
 The board counts unresolved and resolved inline threads. A `+` marks a
@@ -303,7 +305,20 @@ lower bound when a PR has over 100 threads. Press `c` for the paginated
 review list. A green check means success, a red cross means failure, and a
 dash means no status was reported. Each board refreshes every minute and
 listens for local push notifications. The last successful list stays on
-screen during a refresh. A board opened from a PR in a Rex pane returns to
+screen during a refresh.
+
+A board paints the last responses it saved for that repository in
+`~/.cache/begira/boards`, then refreshes. It loads in three GitHub requests.
+PRs and the catalog of tags, releases and deployments arrive side by side.
+Review decisions and per-commit deployments follow, because GitHub is slow
+to compute them. Until they arrive, a PR row shows the latest review state.
+
+`/` opens a search over every repository you own, collaborate on or can see
+through an organization. Type part of a name: exact names rank first, then
+prefixes, substrings, owner matches and letters in order. Archived
+repositories rank last. Enter opens the selection, or a full `owner/repo`
+that the list does not hold. The list is cached for six hours and refreshed
+in the background. A board opened from a PR in a Rex pane returns to
 the reader when a new PR is mentioned.
 
 ## Automatic Rex panes

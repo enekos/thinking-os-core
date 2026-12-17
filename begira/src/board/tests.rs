@@ -42,6 +42,14 @@ pub(super) fn page(total: usize, nodes: Value) -> Value {
     }}})
 }
 
+/// PR pages, plus the catalog the first page carries.
+fn load(board: &mut Board, pages: &[Value]) -> Result<()> {
+    board.apply(data::parse(&Value::from(pages.to_vec()).to_string())?);
+    let first = pages.first().context("missing page")?;
+    board.apply_catalog(data::parse_catalog(&first.to_string())?);
+    Ok(())
+}
+
 fn render(board: &Board, w: u16, h: u16) -> Result<String> {
     let mut t = Terminal::new(TestBackend::new(w, h))?;
     t.draw(|f| board.draw(f, &mut Targets::default()))?;
@@ -67,13 +75,14 @@ fn accurate_paging_personal_filters_and_selection_survive_refresh() -> Result<()
     let second = page(3, json!([pr(3, "sky", true)]));
     assert!(data::parse(&json!([first]).to_string()).is_err());
     let mut b = Board::new("acme/repo");
-    b.apply(data::parse(&json!([first, second]).to_string())?);
+    load(&mut b, &[first, second])?;
     let list = |b: &Board| b.cards().iter().map(|c| c.number.get()).collect::<Vec<_>>();
     assert_eq!(list(&b), [2, 3, 1]);
     b.selected = 2;
-    b.apply(data::parse(
-        &json!([page(2, json!([pr(1, "sam", false), pr(2, "devon", false)]))]).to_string(),
-    )?);
+    load(
+        &mut b,
+        &[page(2, json!([pr(1, "sam", false), pr(2, "devon", false)]))],
+    )?;
     assert_eq!(b.selected, 1);
     b.filter = Filter::Mine;
     assert_eq!(list(&b), [2]);
@@ -86,9 +95,7 @@ fn accurate_paging_personal_filters_and_selection_survive_refresh() -> Result<()
 #[test]
 fn repo_and_commit_deployments_stay_separate_and_latest_failure_wins() -> Result<()> {
     let mut b = Board::new("acme/repo");
-    b.apply(data::parse(
-        &json!([page(1, json!([pr(4, "devon", false)]))]).to_string(),
-    )?);
+    load(&mut b, &[page(1, json!([pr(4, "devon", false)]))])?;
     let view = render(&b, 80, 15)?;
     assert!(
         view.contains("✕ prod v2.1") && !view.contains("✓ prod"),
@@ -123,7 +130,7 @@ fn no_deployments_and_permission_failures_are_distinct() -> Result<()> {
         (json!({"nodes":[]}), "No GitHub deployments"),
     ] {
         raw["data"]["repository"]["deployments"] = field;
-        b.apply(data::parse(&json!([raw]).to_string())?);
+        load(&mut b, &[raw.clone()])?;
         let view = render(&b, 68, 14)?;
         assert!(
             view.contains(expected) && view.contains("2+ open") && !view.contains(['\x1b', '\x07'])
@@ -156,7 +163,7 @@ fn the_default_view_keeps_three_actual_merges_below_my_open_prs() -> Result<()> 
         merge(41, 22, 22)
     ]);
     let mut board = Board::new("acme/repo");
-    board.apply(data::parse(&json!([raw]).to_string())?);
+    load(&mut board, &[raw])?;
     for (width, height) in [(80, 22), (46, 12), (32, 10)] {
         let view = render(&board, width, height)?;
         let (open, merged) = view
@@ -184,9 +191,10 @@ fn the_default_view_keeps_three_actual_merges_below_my_open_prs() -> Result<()> 
 fn board_targets_follow_visible_cards_and_filters() -> Result<()> {
     use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
     let mut b = Board::new("acme/repo");
-    b.apply(data::parse(
-        &json!([page(2, json!([pr(1, "sam", false), pr(2, "devon", false)]))]).to_string(),
-    )?);
+    load(
+        &mut b,
+        &[page(2, json!([pr(1, "sam", false), pr(2, "devon", false)]))],
+    )?;
     let mut t = Terminal::new(TestBackend::new(72, 15))?;
     let mut targets = Targets::default();
     t.draw(|f| b.draw(f, &mut targets))?;
@@ -214,9 +222,10 @@ fn board_targets_follow_visible_cards_and_filters() -> Result<()> {
 #[test]
 fn a_tall_pane_shows_environment_tiles_tabs_ages_and_tags() -> Result<()> {
     let mut b = Board::new("acme/harbor");
-    b.apply(data::parse(
-        &json!([page(2, json!([pr(4, "devon", false), pr(5, "sam", true)]))]).to_string(),
-    )?);
+    load(
+        &mut b,
+        &[page(2, json!([pr(4, "devon", false), pr(5, "sam", true)]))],
+    )?;
     let view = render(&b, 96, 30)?;
     println!("{view}");
     for text in [
@@ -264,9 +273,7 @@ fn a_tall_pane_shows_environment_tiles_tabs_ages_and_tags() -> Result<()> {
 fn tabs_tiles_and_pinned_tags_are_clickable_and_keys_cycle() -> Result<()> {
     use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
     let mut b = Board::new("acme/harbor");
-    b.apply(data::parse(
-        &json!([page(1, json!([pr(4, "devon", false)]))]).to_string(),
-    )?);
+    load(&mut b, &[page(1, json!([pr(4, "devon", false)]))])?;
     let mut t = Terminal::new(TestBackend::new(96, 30))?;
     let mut targets = Targets::default();
     t.draw(|f| b.draw(f, &mut targets))?;
@@ -298,5 +305,55 @@ fn tabs_tiles_and_pinned_tags_are_clickable_and_keys_cycle() -> Result<()> {
     assert_eq!(b.click(Click::Tag(1)), None);
     assert_eq!((b.tab(), b.tags), (Tab::Tags, Some(1)));
     assert_eq!(escape("release/v1 #2"), "release/v1%20%232");
+    Ok(())
+}
+
+#[test]
+fn slash_opens_the_repository_picker_over_the_board() -> Result<()> {
+    let mut b = Board::new("acme/harbor");
+    load(&mut b, &[page(1, json!([pr(4, "devon", false)]))])?;
+    b.directory = picker::Directory::with(&[("acme/harbor", false), ("acme/hull", true)]);
+    b.picker = Some(picker::Picker::default());
+    let view = render(&b, 80, 20)?;
+    assert!(
+        view.contains("Open repository") && view.contains("acme/harbor") && view.contains("here"),
+        "{view}"
+    );
+    assert!(view.contains("archived") && view.contains("2/2"), "{view}");
+    let mut t = Terminal::new(TestBackend::new(80, 20))?;
+    let mut targets = Targets::default();
+    t.draw(|f| b.draw(f, &mut targets))?;
+    let row = view
+        .lines()
+        .position(|l| l.contains("acme/hull"))
+        .context("missing row")?;
+    let hit = targets.hit(ratatui::crossterm::event::MouseEvent {
+        kind: ratatui::crossterm::event::MouseEventKind::Down(
+            ratatui::crossterm::event::MouseButton::Left,
+        ),
+        column: 10,
+        row: u16::try_from(row)?,
+        modifiers: KeyModifiers::empty(),
+    });
+    assert_eq!(hit, Some(Click::Select(1)));
+    b.picker = None;
+    assert!(!render(&b, 80, 20)?.contains("Open repository"));
+    Ok(())
+}
+
+#[test]
+fn a_board_without_a_catalog_says_it_is_loading() -> Result<()> {
+    let mut b = Board::new("acme/harbor");
+    b.apply(data::parse(
+        &json!([page(1, json!([pr(4, "devon", false)]))]).to_string(),
+    )?);
+    let view = render(&b, 80, 16)?;
+    assert!(
+        view.contains("Loading deployments") && view.contains("#4"),
+        "{view}"
+    );
+    b.show(Tab::Tags);
+    assert!(b.all_tags);
+    assert!(render(&b, 80, 16)?.contains("Loading…"));
     Ok(())
 }
