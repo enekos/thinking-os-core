@@ -18,7 +18,7 @@ const HELP: &str = "begira · GitHub PR reader
   begira <URL | owner/repo#number | number> ...
   begira demo       Open the offline example or print it when redirected
   begira timeline <PR>        Commits, discussion and review requests
-  begira board <owner/repo>   Review and deployment dashboard
+  begira board <owner/repo>   Review and deployment dashboard (/ switches repository)
   begira watch      Follow Claude Code and Codex in local Rex sessions
   begira hook       Handle a PostToolUse event from Claude Code or Codex on stdin
 

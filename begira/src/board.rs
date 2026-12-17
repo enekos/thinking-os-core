@@ -1,14 +1,17 @@
 //! One live repository per pane. The Rex action arranges these in a grid.
 mod data;
+mod picker;
+mod store;
 mod view;
 
 use anyhow::{Result, ensure};
-use data::{Card, Deployment, Snapshot, Tag};
+use data::{Card, Catalog, Deployment, Details, Snapshot, Tag};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::crossterm::{execute, terminal::SetTitle};
 use std::io::{self, IsTerminal};
 use std::time::{Duration, Instant};
+use store::Part;
 
 use crate::github::{Pr, REPO, valid_repo};
 use crate::hook::Listener;
@@ -46,12 +49,28 @@ const TABS: [Tab; 6] = [
     Tab::Tags,
 ];
 
+/// A request that can drop deployments and retry when the token may not
+/// read them.
+#[derive(Debug)]
+struct Pending {
+    request: Request,
+    deployments: bool,
+}
+
 #[derive(Debug)]
 struct Board {
     repo: String,
     snapshot: Option<Snapshot>,
+    /// `None` until the first catalog response.
+    catalog: Option<Catalog>,
+    details: Option<Details>,
     request: Option<data::Fetch>,
-    with_deployments: bool,
+    catalog_request: Option<Pending>,
+    details_request: Option<Pending>,
+    /// The Tags tab was opened, so keep the long tag list.
+    all_tags: bool,
+    picker: Option<picker::Picker>,
+    directory: picker::Directory,
     browser: Option<Request>,
     next: Instant,
     help: bool,
@@ -71,9 +90,15 @@ impl Board {
         Self {
             repo: repo.into(),
             snapshot: None,
+            catalog: None,
+            details: None,
             request: None,
+            catalog_request: None,
+            details_request: None,
+            all_tags: false,
+            picker: None,
+            directory: picker::Directory::default(),
             browser: None,
-            with_deployments: true,
             next: Instant::now(),
             help: false,
             message: None,
@@ -112,15 +137,39 @@ impl Board {
             Tab::Requested => self.filter = Filter::Requested,
             Tab::Merged => self.filter = Filter::Merged,
             Tab::Deploys => self.history = Some(0),
-            Tab::Tags => self.tags = Some(0),
+            Tab::Tags => {
+                self.tags = Some(0);
+                self.want_all_tags();
+            }
         }
+    }
+
+    /// The pinned tags come first. Fetch the longer list once it is shown.
+    fn want_all_tags(&mut self) {
+        if self.all_tags {
+            return;
+        }
+        self.all_tags = true;
+        let short = self.catalog.as_ref().is_some_and(|c| {
+            c.tags.rows.len() < data::LISTED_TAGS && c.tags.total > c.tags.rows.len()
+        });
+        if short || self.catalog_request.is_some() {
+            self.start_catalog(true);
+        }
+    }
+
+    fn deployments(&self) -> Option<&[Deployment]> {
+        self.catalog.as_ref()?.deployments.as_deref()
+    }
+
+    fn unreleased(&self) -> Option<(usize, bool)> {
+        let merged = &self.snapshot.as_ref()?.merged;
+        self.catalog.as_ref()?.unreleased(merged)
     }
 
     /// Deployment attempts, newest first, for the chosen environment.
     fn rollouts(&self) -> Vec<&Deployment> {
-        self.snapshot
-            .as_ref()
-            .and_then(|s| s.deployments.as_ref())
+        self.deployments()
             .map(|rows| {
                 rows.iter()
                     .filter(|d| {
@@ -134,17 +183,13 @@ impl Board {
     }
 
     fn releases(&self) -> &[Tag] {
-        self.snapshot.as_ref().map_or(&[], |s| &s.tags.rows)
+        self.catalog.as_ref().map_or(&[], |c| &c.tags.rows)
     }
 
     /// Cycle All → each environment → All.
     fn next_environment(&mut self) {
-        let Some(data) = &self.snapshot else {
-            return;
-        };
-        let names = data
-            .deployments
-            .as_deref()
+        let names = self
+            .deployments()
             .map(data::latest)
             .unwrap_or_default()
             .into_iter()
@@ -191,6 +236,8 @@ impl Board {
         };
         // Don't leave a child blocked on a full pipe while reading.
         self.request = None;
+        self.catalog_request = None;
+        self.details_request = None;
         ui::inspect(terminal, pr, start, listener)?;
         if self.nested {
             execute!(io::stdout(), SetTitle(&self.repo))?;
@@ -219,8 +266,12 @@ impl Board {
         }
     }
 
-    fn apply(&mut self, data: Snapshot) {
+    fn apply(&mut self, mut data: Snapshot) {
         let number = self.cards().get(self.selected).map(|p| p.number);
+        // Until fresh details land, keep what is known by PR and commit.
+        if let Some(details) = &self.details {
+            data.enrich(details);
+        }
         self.snapshot = Some(data);
         let cards = self.cards();
         self.selected = cards
@@ -231,19 +282,177 @@ impl Board {
         if let Some(cursor) = &mut self.history {
             *cursor = (*cursor).min(rollouts.saturating_sub(1));
         }
+        self.clamp_tags();
+        self.message = None;
+    }
+
+    fn clamp_tags(&mut self) {
         let tags = self.releases().len();
         if let Some(cursor) = &mut self.tags {
             *cursor = (*cursor).min(tags.saturating_sub(1));
         }
-        self.message = None;
     }
 
-    fn start(&mut self, deployments: bool) {
-        self.with_deployments = deployments;
-        match data::Fetch::start(&self.repo, deployments) {
+    fn apply_catalog(&mut self, catalog: Catalog) {
+        self.catalog = Some(catalog);
+        let rollouts = self.rollouts().len();
+        if let Some(cursor) = &mut self.history {
+            *cursor = (*cursor).min(rollouts.saturating_sub(1));
+        }
+        self.clamp_tags();
+    }
+
+    fn apply_details(&mut self, details: Details) {
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.enrich(&details);
+        }
+        self.details = Some(details);
+    }
+
+    /// Paint the last responses at once. The refresh that follows replaces them.
+    fn restore(&mut self) {
+        let repo = self.repo.clone();
+        let repo = Some(repo.as_str());
+        if let Some(snapshot) =
+            store::load(repo, Part::Pulls).and_then(|(raw, _)| data::parse(&raw).ok())
+        {
+            self.apply(snapshot);
+        }
+        if let Some(catalog) =
+            store::load(repo, Part::Catalog).and_then(|(raw, _)| data::parse_catalog(&raw).ok())
+        {
+            self.apply_catalog(catalog);
+        }
+        if let Some(details) =
+            store::load(repo, Part::Details).and_then(|(raw, _)| data::parse_details(&raw).ok())
+        {
+            self.apply_details(details);
+        }
+    }
+
+    fn start(&mut self) {
+        match data::Fetch::start(&self.repo) {
             Ok(request) => self.request = Some(request),
             Err(err) => self.message = Some(format!("{err:#}")),
         }
+    }
+
+    fn start_catalog(&mut self, deployments: bool) {
+        let tags = if self.all_tags {
+            data::LISTED_TAGS
+        } else {
+            data::PINNED_TAGS
+        };
+        match data::catalog(&self.repo, tags, deployments) {
+            Ok(request) => {
+                self.catalog_request = Some(Pending {
+                    request,
+                    deployments,
+                });
+            }
+            Err(err) => self.message = Some(format!("{err:#}")),
+        }
+    }
+
+    fn start_details(&mut self, deployments: bool) {
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        self.details_request = match data::details(&self.repo, snapshot, deployments) {
+            Some(Ok(request)) => Some(Pending {
+                request,
+                deployments,
+            }),
+            Some(Err(_)) | None => None,
+        };
+    }
+
+    fn poll_pulls(&mut self) -> bool {
+        let Some(request) = &mut self.request else {
+            return false;
+        };
+        let result = match request.poll(&self.repo) {
+            Ok(None) => return false,
+            Ok(Some(data)) => Ok(data),
+            Err(err) => Err(err),
+        };
+        self.request = None;
+        match result {
+            Ok((data, raw)) => {
+                store::save(Some(&self.repo), Part::Pulls, &raw);
+                self.apply(data);
+                self.start_details(true);
+            }
+            Err(err) => self.message = Some(format!("Refresh failed · {err:#}")),
+        }
+        true
+    }
+
+    fn poll_catalog(&mut self) -> bool {
+        let Some(pending) = &mut self.catalog_request else {
+            return false;
+        };
+        let deployments = pending.deployments;
+        let result = match pending.request.poll() {
+            Ok(None) => return false,
+            Ok(Some(raw)) => data::parse_catalog(&raw).map(|c| (c, raw)),
+            Err(err) => Err(err),
+        };
+        self.catalog_request = None;
+        match result {
+            Ok((catalog, raw)) => {
+                store::save(Some(&self.repo), Part::Catalog, &raw);
+                self.apply_catalog(catalog);
+            }
+            // Deployments can require separate permissions. Keep tags usable.
+            Err(_) if deployments => self.start_catalog(false),
+            Err(err) => self.message = Some(format!("Tags failed · {err:#}")),
+        }
+        true
+    }
+
+    fn poll_details(&mut self) -> bool {
+        let Some(pending) = &mut self.details_request else {
+            return false;
+        };
+        let deployments = pending.deployments;
+        let result = match pending.request.poll() {
+            Ok(None) => return false,
+            Ok(Some(raw)) => data::parse_details(&raw).map(|d| (d, raw)),
+            Err(err) => Err(err),
+        };
+        self.details_request = None;
+        match result {
+            Ok((details, raw)) => {
+                store::save(Some(&self.repo), Part::Details, &raw);
+                self.apply_details(details);
+            }
+            Err(_) if deployments => self.start_details(false),
+            // Review decisions only refine the badges. Keep the board as is.
+            Err(_) => {}
+        }
+        true
+    }
+
+    fn syncing(&self) -> bool {
+        self.request.is_some() || self.catalog_request.is_some() || self.details_request.is_some()
+    }
+
+    /// Everything about the previous repository goes. The repository list stays.
+    fn switch(&mut self, repo: String) {
+        let mut next = Self::new(&repo);
+        next.nested = self.nested;
+        next.directory = std::mem::take(&mut self.directory);
+        *self = next;
+        if io::stdout().is_terminal() {
+            drop(execute!(io::stdout(), SetTitle(&self.repo)));
+        }
+        self.restore();
+    }
+
+    fn open_picker(&mut self) {
+        self.directory.load();
+        self.picker = Some(picker::Picker::default());
     }
 
     fn poll(&mut self) -> bool {
@@ -258,28 +467,20 @@ impl Board {
                 }
             }
         }
-        if let Some(request) = &mut self.request {
-            let result = match request.poll(&self.repo, self.with_deployments) {
-                Ok(None) => return false,
-                Ok(Some(data)) => Ok(data),
-                Err(err) => Err(err),
-            };
-            self.request = None;
-            match result {
-                Ok(data) => self.apply(data),
-                // Deployments can require separate permissions. Keep PRs usable.
-                Err(_) if self.with_deployments => self.start(false),
-                Err(err) => self.message = Some(format!("Refresh failed · {err:#}")),
-            }
-            return true;
-        }
+        let mut changed = self.directory.poll();
+        changed |= self.poll_pulls();
+        changed |= self.poll_catalog();
+        changed |= self.poll_details();
         let now = Instant::now();
-        if now >= self.next {
+        if self.request.is_none() && now >= self.next {
             self.next = now + Duration::from_secs(60);
-            self.start(true);
-            return true;
+            self.start();
+            if self.catalog_request.is_none() {
+                self.start_catalog(true);
+            }
+            changed = true;
         }
-        false
+        changed
     }
 
     fn key(
@@ -288,8 +489,25 @@ impl Board {
         terminal: &mut DefaultTerminal,
         listener: Option<&Listener>,
     ) -> Result<bool> {
+        if let Some(picker) = &mut self.picker {
+            match picker.key(key, &self.directory) {
+                picker::Action::Stay => {}
+                picker::Action::Close => self.picker = None,
+                picker::Action::Open(repo) => {
+                    self.picker = None;
+                    if !repo.eq_ignore_ascii_case(&self.repo) {
+                        self.switch(repo);
+                    }
+                }
+            }
+            return Ok(true);
+        }
         if self.help || key == KeyCode::Char('?') {
             self.help = !self.help;
+            return Ok(true);
+        }
+        if key == KeyCode::Char('/') {
+            self.open_picker();
             return Ok(true);
         }
         let tab = self.tab();
@@ -398,6 +616,16 @@ impl Board {
     }
 
     fn click(&mut self, action: Click) -> Option<KeyCode> {
+        if let Some(picker) = &mut self.picker {
+            return match action {
+                Click::Key(key) => Some(key),
+                Click::Select(i) => {
+                    picker.select(i);
+                    Some(KeyCode::Enter)
+                }
+                _ => None,
+            };
+        }
         match action {
             Click::Key(key) => Some(key),
             Click::Select(i) => {
@@ -410,9 +638,7 @@ impl Board {
             }
             Click::Environment(i) => {
                 let name = self
-                    .snapshot
-                    .as_ref()
-                    .and_then(|s| s.deployments.as_deref())
+                    .deployments()
                     .map(data::latest)
                     .and_then(|rows| rows.get(i).map(|d| d.environment.clone()));
                 self.show(Tab::Deploys);
@@ -458,7 +684,7 @@ impl Board {
                 terminal.draw(|frame| self.draw(frame, &mut targets))?;
                 dirty = false;
             }
-            let delay = if self.request.is_some() || self.browser.is_some() {
+            let delay = if self.syncing() || self.browser.is_some() || self.directory.busy() {
                 50
             } else {
                 250
@@ -515,6 +741,7 @@ pub(crate) fn nested(
 ) -> Result<Vec<Pr>> {
     let mut board = Board::new(repo);
     board.nested = true;
+    board.restore();
     execute!(io::stdout(), SetTitle(repo))?;
     board.run(terminal, listener, inbox)
 }
@@ -531,9 +758,9 @@ pub(crate) fn run(repo: &str) -> Result<()> {
     ratatui::run(|terminal| {
         let _mouse = ui::Mouse::capture()?;
         let listener = Listener::bind().ok();
-        Board::new(repo)
-            .run(terminal, listener.as_ref(), None)
-            .map(drop)
+        let mut board = Board::new(repo);
+        board.restore();
+        board.run(terminal, listener.as_ref(), None).map(drop)
     })
 }
 
