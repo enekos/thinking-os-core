@@ -125,6 +125,7 @@ struct App {
     targets: Targets,
     last_click: Option<(event::MouseEvent, Option<Click>, Instant)>,
     wants_editor: bool,
+    wants_board: bool,
     jump_to_diff: bool,
 }
 
@@ -153,6 +154,7 @@ impl App {
             targets: Targets::default(),
             last_click: None,
             wants_editor: false,
+            wants_board: false,
             jump_to_diff: false,
         })
     }
@@ -375,6 +377,11 @@ impl App {
             self.targets
                 .key(row(0), 0, chip.width(), KeyCode::Char('o'));
         }
+        if matches!(self.overlay, Overlay::None)
+            && let Some((start, len)) = self.page.repo
+        {
+            self.targets.key(row(0), start, len, KeyCode::Char('B'));
+        }
         if self.diagrams.draw(frame, width, margin, &mut self.targets) {
             return;
         }
@@ -573,11 +580,11 @@ impl App {
             self.targets.bind(area, Click::Key(KeyCode::Esc));
             let popup = area.centered(
                 ratatui::layout::Constraint::Max(47),
-                ratatui::layout::Constraint::Max(26),
+                ratatui::layout::Constraint::Max(27),
             );
             frame.render_widget(Clear, popup);
             frame.render_widget(Paragraph::new(
-                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  t           Timeline and review requests\n  a           Approve PR (also in reviews)\n  D           Draft / ready for review\n  M           Merge or see blockers\n  u U         Next / previous unresolved\n  x           Resolve / reopen thread\n  Double-click a diff line to comment\n  R           Submit pending review\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
+                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  B           Repository PRs, deploys, tags\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  t           Timeline and review requests\n  a           Approve PR (also in reviews)\n  D           Draft / ready for review\n  M           Merge or see blockers\n  u U         Next / previous unresolved\n  x           Resolve / reopen thread\n  Double-click a diff line to comment\n  R           Submit pending review\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
                 .wrap(Wrap{trim:false}).style(Style::new().fg(INK).bg(PANEL))
                 .block(Block::bordered().title(" Begira · Shortcuts ").border_style(Style::new().fg(BLUE))),popup);
         }
@@ -743,7 +750,7 @@ impl App {
             Click::Diagram(top) => {
                 self.diagrams.key(KeyCode::Char('m'), top);
             }
-            Click::Merge(_) => {}
+            Click::Merge(_) | Click::Environment(_) | Click::Tag(_) => {}
         }
         Ok(true)
     }
@@ -907,6 +914,12 @@ impl App {
                 }
             }
             KeyCode::Char('e') => self.wants_editor = true,
+            // The board that opened this reader is already that repository.
+            KeyCode::Char('B') if self.from_board => return Ok(false),
+            KeyCode::Char('B') if self.demo => {
+                self.notice = Some("Demo · The repository view reads GitHub".to_owned());
+            }
+            KeyCode::Char('B') => self.wants_board = true,
             KeyCode::Down | KeyCode::Char('j') => self.top = self.top.saturating_add(1),
             KeyCode::Up | KeyCode::Char('k') => self.top = self.top.saturating_sub(1),
             KeyCode::PageDown | KeyCode::Char(' ') => self.top = self.top.saturating_add(step),
@@ -974,6 +987,16 @@ impl App {
         loop {
             if self.wants_editor {
                 self.editor(terminal)?;
+                previous.clear();
+                dirty = true;
+            }
+            if std::mem::take(&mut self.wants_board)
+                && let Some(repo) = self.prs.get(self.selected).map(|pr| pr.repo.clone())
+            {
+                // Mentions that arrive while the board is open come back here.
+                let mentioned = crate::board::nested(terminal, &repo, pushes, inbox.as_ref())?;
+                self.receive(mentioned)?;
+                self.next_refresh = Instant::now();
                 previous.clear();
                 dirty = true;
             }

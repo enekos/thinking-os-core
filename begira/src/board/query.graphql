@@ -1,6 +1,25 @@
 query Board($owner: String!, $name: String!, $endCursor: String, $deploy: Boolean!, $mergeCursor: String, $moreMerges: Boolean!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
+    description isArchived
+    defaultBranchRef @skip(if: $moreMerges) {
+      name
+      target { ... on Commit { oid committedDate statusCheckRollup { state } } }
+    }
+    tags: refs(refPrefix: "refs/tags/", first: 30, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) @skip(if: $moreMerges) {
+      totalCount
+      nodes {
+        name
+        target {
+          oid
+          ... on Commit { committedDate }
+          ... on Tag { target { oid ... on Commit { committedDate } } }
+        }
+      }
+    }
+    releases(first: 30, orderBy: {field: CREATED_AT, direction: DESC}) @skip(if: $moreMerges) {
+      nodes { tagName name isDraft isPrerelease isLatest publishedAt }
+    }
     open: pullRequests(states: [OPEN], first: 50, after: $endCursor, orderBy: {field: UPDATED_AT, direction: DESC}) @skip(if: $moreMerges) {
       totalCount
       pageInfo { hasNextPage endCursor }
@@ -19,14 +38,14 @@ query Board($owner: String!, $name: String!, $endCursor: String, $deploy: Boolea
         mergeCommit { ...Build }
       }
     }
-    deployments(first: 40, orderBy: {field: CREATED_AT, direction: DESC}) @include(if: $deploy) @skip(if: $moreMerges) {
+    deployments(first: 60, orderBy: {field: CREATED_AT, direction: DESC}) @include(if: $deploy) @skip(if: $moreMerges) {
       nodes { ...Rollout }
     }
   }
 }
 
 fragment Card on PullRequest {
-  number title isDraft reviewDecision headRefName
+  number title isDraft reviewDecision headRefName createdAt
   author { login }
   latestReviews(first: 30) { nodes { state } }
   reviewThreads(first: 100) { totalCount nodes { isResolved } }

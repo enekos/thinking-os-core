@@ -139,6 +139,8 @@ pub(crate) struct Reviews<'a> {
 #[derive(Debug, Default)]
 pub(crate) struct Page {
     pub(crate) header: Row,
+    /// Columns of the repository name in the header, when it is drawn.
+    pub(crate) repo: Option<(usize, usize)>,
     /// Merge and CI controls sit between the PR summary and the description.
     pub(crate) summary_end: usize,
     pub(crate) rows: Vec<Row>,
@@ -181,7 +183,7 @@ impl Page {
             width,
             ..Self::default()
         };
-        page.header = Self::identity(usize::from(width), pr, details);
+        (page.header, page.repo) = Self::identity(usize::from(width), pr, details);
         if let Load::Ready(info) = details {
             page.summary(info, diagrams);
         } else {
@@ -240,7 +242,7 @@ impl Page {
         self.rows.push(Line::default());
     }
 
-    fn identity(width: usize, pr: &Pr, details: &Load<Details>) -> Row {
+    fn identity(width: usize, pr: &Pr, details: &Load<Details>) -> (Row, Option<(usize, usize)>) {
         let chip = if width >= 19 {
             format!(" #{} ↗ ", pr.number)
         } else {
@@ -248,8 +250,11 @@ impl Page {
         };
         let mut line = Line::from(chip.fg(BG).bg(BLUE).bold());
         let Load::Ready(info) = details else {
-            line.push_span(format!("  {}", pr.repo).fg(MUTED));
-            return line;
+            let name = fit(&pr.repo, width.saturating_sub(line.width() + 2));
+            let at = (line.width() + 2, name.width());
+            line.push_span("  ");
+            line.push_span(name.fg(MUTED));
+            return (line, Some(at).filter(|(_, len)| *len > 0));
         };
         let (state, color) = if info.merged {
             ("Merged", VIOLET)
@@ -270,9 +275,12 @@ impl Page {
             .bg(color)
             .bold();
         let repo_room = width.saturating_sub(line.width() + badge.width() + 3);
+        let mut repo = None;
         if repo_room > 1 {
             line.push_span("  ");
-            line.push_span(fit(&pr.repo, repo_room).fg(INK));
+            let name = fit(&pr.repo, repo_room);
+            repo = Some((line.width(), name.width()));
+            line.push_span(name.fg(INK).underlined());
         }
         let room = width.saturating_sub(line.width() + badge.width());
         let plus = format!("+{}", info.additions);
@@ -301,7 +309,33 @@ impl Page {
         if line.width() + badge.width() <= width {
             line.push_span(badge);
         }
-        line
+        (line, repo)
+    }
+
+    /// When the PR was opened is the first thing a reviewer asks of a stale
+    /// branch, so the date and age get a row of their own.
+    fn dates(info: &Details) -> Option<Row> {
+        let created = info.created_at.as_deref()?;
+        let age = crate::time::since_long(created)?;
+        let old =
+            crate::time::parse(created).is_some_and(|at| crate::time::now() - at > 14 * 86_400);
+        let mut row = Line::from(vec![
+            "◷ Opened ".fg(GOLD).bold(),
+            age.fg(if old { GOLD } else { INK }).bold(),
+            format!("  ·  {} UTC", crate::time::minute(created)?).fg(INK),
+        ]);
+        let (label, at, color) = if let Some(at) = info.merged_at.as_deref() {
+            ("Merged", Some(at), VIOLET)
+        } else if info.state == "closed" {
+            ("Closed", info.closed_at.as_deref(), RED)
+        } else {
+            ("Updated", info.updated_at.as_deref(), MUTED)
+        };
+        if let Some(when) = at.and_then(crate::time::since) {
+            row.push_span("  ·  ".fg(MUTED));
+            row.push_span(format!("{label} {when}").fg(color));
+        }
+        Some(row)
     }
 
     fn summary(&mut self, info: &Details, diagrams: &mut Diagrams) {
@@ -321,6 +355,9 @@ impl Page {
             branches.push_span(clean(sha).fg(MUTED));
         }
         self.wrap(branches);
+        if let Some(dates) = Self::dates(info) {
+            self.wrap(dates);
+        }
         let first_label = self.rows.len();
         let mut labels = Line::default();
         for label in &info.labels {

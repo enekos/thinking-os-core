@@ -6,6 +6,7 @@ mod mouse;
 mod page;
 mod process;
 mod rex;
+mod time;
 mod ui;
 
 use anyhow::{Result, ensure};
@@ -22,7 +23,7 @@ const HELP: &str = "begira · GitHub PR reader
   begira hook       Handle a PostToolUse event from Claude Code or Codex on stdin
 
   d diff    m diagrams    f files    c reviews    t timeline    x resolve/reopen    u/U unresolved    i CI
-  double-click a diff line to comment   R submit review\n  M merge / blockers   D draft / ready   a approve   o browser   l label   e edit   r refresh   [/] PRs   ? help   q quit";
+  double-click a diff line to comment   R submit review\n  M merge / blockers   D draft / ready   a approve   B repository   o browser   l label   e edit   r refresh   [/] PRs   ? help   q quit";
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).take(34).collect();
