@@ -16,9 +16,10 @@ tools/       one Rust crate, three binaries
                zaindu  watcher: PR and issue transitions → SQLite history + inbox proposals
                ikusi   graph viewer on 127.0.0.1:4747
 begira/      standalone terminal PR reader with optional automatic Rex splits
+orri/        Markdown reader and editor on Neovim, opened by agents in a Rex pane
 template/    the wiki skeleton: CLAUDE.md, ontology, coding-memory examples, scripts/,
                and the engineering library (below)
-skills/      Claude Code skills: setup, graph, today, ingest, lint, quality-gate, security-audit, synthesis, fan
+skills/      Claude Code skills: setup, graph, today, ingest, lint, quality-gate, security-audit, synthesis, fan, orri
 deploy/      systemd user units (Linux), launchd plist (macOS) for the 5-min poll
 install.sh   download a release, create/upgrade the wiki, link skills, enable the timer
 packaging/   release bundling, the update command, and offline installer tests
@@ -37,6 +38,14 @@ Download the standalone `begira-` archive for your platform from
 On macOS, `./begira/install-macos.sh enable` installs the command and enables
 automatic side panes for Claude Code and Codex in Rex. This is separate from
 the wiki installer.
+
+## Read and edit a document beside the agent
+
+[**Orri**](orri/README.md) shows a Markdown file in Neovim with boxed tables,
+heading bands, checkboxes and live reload, and edits it in place. Run
+`cargo install --locked --path orri --root ~/.local`, then `orri demo`.
+Inside Rex, agents run `orri open FILE` to put an RFC, PRD or design doc in
+a side pane when that document is the task. The `orri` skill decides when.
 
 ## Quick start
 

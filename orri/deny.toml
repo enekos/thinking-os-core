@@ -1,0 +1,6 @@
+[licenses]
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib"]
+
+# Like the rest of the core, this unpublished binary has no public license.
+[licenses.private]
+ignore = true

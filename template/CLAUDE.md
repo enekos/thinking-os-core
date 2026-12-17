@@ -105,6 +105,10 @@ Cite evidence with `sare edge add my-app EVIDENCED_BY source-slug`.
 `/lint` reads `graph/views/health.md` first and never recomputes it.
 `/quality-gate` checks product code and exact-commit test evidence, not wiki health.
 
+When a task's main output is a document (RFC, PRD, design doc), show it with
+`orri open FILE` once the draft exists — the `orri` skill has the rule. Never
+for wiki bookkeeping.
+
 ## Log format
 
 `log.md` is append-only, one grep-parseable header per op:

@@ -2,7 +2,8 @@
 
 Engine only: `tools/` is the Rust graph pipeline (`sare`), watcher (`zaindu`)
 and viewer (`ikusi`). `begira/` owns the standalone GitHub PR reader and
-optional Rex listener.
+optional Rex listener. `orri/` owns the Neovim Markdown reader and editor
+that agents open in a Rex pane (`skills/orri`).
 `skills/` holds linked agent workflows; `template/` is the new-wiki skeleton;
 `install.sh` builds, links skills and upgrades missing template files.
 
@@ -19,7 +20,7 @@ optional Rex listener.
 
 `make help` lists targets. Check the Rust workspace you changed.
 `make check-tools` runs tools lint and tests. `make check-begira` covers the
-PR reader. `make check` runs both. `make test-tools` is the quick offline
+PR reader and `make check-orri` the Markdown reader. `make check` runs all. `make test-tools` is the quick offline
 suite. `make e2e` includes live GitHub reads.
 
 ## Bound the work
