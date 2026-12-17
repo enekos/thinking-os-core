@@ -904,7 +904,7 @@ local function setup()
   vim.o.fillchars = 'eob: ,fold: '
   vim.o.statusline = '%!v:lua.Orri.status()'
   vim.o.tabline = '%!v:lua.Orri.tabs()'
-  api.nvim_create_autocmd({ 'BufAdd', 'BufDelete', 'BufEnter', 'BufModifiedSet' }, {
+  api.nvim_create_autocmd({ 'BufAdd', 'BufDelete', 'BufEnter', 'BufWritePost', 'TextChanged', 'InsertLeave' }, {
     group = group,
     callback = vim.schedule_wrap(show_tabs),
   })
