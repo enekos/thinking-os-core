@@ -44,7 +44,7 @@ A project page claims a Linear project:
 
 ```bash
 sare edge add my-project TRACKS lin:project:76ed37275476
-sare build pages
+sare edge list my-project
 ```
 
 Find the id with `sare hop APP-123` (the `SCOPED_TO` target) or

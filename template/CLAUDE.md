@@ -35,9 +35,11 @@ into a page, not the evidence.
 - Keep all relationships in SQLite. Use `sare edge list PAGE`, `sare edge add PAGE REL TARGET`
   or `sare edge remove PAGE REL TARGET`. Use the relative page path if slugs overlap.
   Commit `graph/claims.sqlite3` with the pages. Never edit generated reports or the index.
-- Run `sare build pages` after edits, `sare build local` for git and code memory,
-  or `sare build` to include remote sources. Use `sare hop NODE -d 2` or
-  `sare why NODE` to inspect the graph.
+- Use the published snapshot. Only rebuild or extract sources when the owner
+  explicitly requests that run. Edits and skill workflows do not imply approval.
+  Respect a declined or blocked run. Never retry through another command.
+- Inspect the graph with `sare hop NODE -d 2` or `sare why NODE`. Mention pending
+  changes when they affect the answer.
 
 ### Page frontmatter
 
@@ -77,7 +79,7 @@ Cite evidence with `sare edge add my-app EVIDENCED_BY source-slug`.
   These references retain relevant commits beyond the default window.
 - `TESTS` records an execution; only `passed` + `exit_code: 0` earns `VERIFIES`.
   Rejected attempts need a concise `rejection:`.
-- No diffs, commit bodies, tool calls, or transcripts. Run `sare build local`.
+- No diffs, commit bodies, tool calls, or transcripts. New records enter the next requested local build.
 - A finished task can have `concepts` and `why` claims. Sare emits
   `EXEMPLIFIES` only when it is merged, test-verified and small. Nominate
   rarely — the rubric is in the graph skill's `references/code-memory.md`.

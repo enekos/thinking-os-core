@@ -312,7 +312,7 @@ else
   mkdir -p "$WIKI"
   cp -R "$CORE/template/." "$WIKI/"
   chmod +x "$WIKI/scripts/"*.sh
-  printf 'me:\n  github: %s\n' "$LOGIN" > "$WIKI/os.yaml"
+  printf 'me:\n  github: %s\nbuild_policy: confirm\n' "$LOGIN" > "$WIKI/os.yaml"
   sed -i.bak "s/^## \[YYYY-MM-DD\] bootstrap/## [$(date +%F)] bootstrap/" "$WIKI/log.md" && rm -f "$WIKI/log.md.bak"
   git -C "$WIKI" init -q -b main
   git -C "$WIKI" add -A
@@ -355,13 +355,9 @@ if [ -d "$WIKI/inbox" ]; then
   note "Back up graph/events.sqlite3 before removing imported files with zaindu migrate-inbox --remove-files."
 fi
 zaindu poll --root "$WIKI" --summary || note "zaindu poll failed — see above"
-sare build >/dev/null 2>&1 || sare build pages >/dev/null
-graph_counts=$(sare fuse --quiet --root "$WIKI")
-note "$graph_counts"
-sare serve --root "$WIKI" >/dev/null
-rm -f "$WIKI/scripts/.autocommit-stamp"
-"$WIKI/scripts/autocommit.sh" && note "$(git -C "$WIKI" log -1 --format=%s)"
-SUMMARY+=("graph        ok   $graph_counts, views in graph/views/")
+# Migration and the watcher maintain their own inputs. Publishing a graph is
+# a separate owner action, including on first install.
+SUMMARY+=("graph        manual   run sare build pages in the wiki when ready")
 
 step "timer"
 render() { sed "s#@WIKI@#$WIKI#g" "$1" > "$2"; }

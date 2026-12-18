@@ -78,15 +78,16 @@ cat "$W/os.yaml"
 systemctl --user list-timers --all | grep thinking-os     # Linux
 launchctl list | grep thinking-os                         # macOS
 zaindu status
-sare build pages && head -20 "$W/index.md"
-ikusi status || (ikusi serve --port 4747 & sleep 1; ikusi status)
+sare --version
+ikusi --version
 git -C "$W" log --oneline -3
 ```
 
 Pass = the release version and target are reported, all three core binaries
 resolve, `os.yaml` names the right GitHub login, skills are linked into the
-active release, the timer has a next run when enabled, and the graph commands
-succeed.
+active release, the timer has a next run when enabled, and the CLI checks succeed.
+Installation leaves the graph unpublished until the first requested build.
+Existing snapshots stay available during upgrades.
 
 Report one table: piece → ok / fixed / failed, with failing output.
 
@@ -123,8 +124,8 @@ gh repo clone enekos/sutegi ~/src/sutegi
 gh repo clone enekos/osagai ~/src/osagai
 ```
 
-Then set `path:` in `projects/sutegi.md` and `projects/osagai.md` and run
-`sare build`.
+Then set `path:` in `projects/sutegi.md` and `projects/osagai.md` and leave indexing for
+the next owner-requested build.
 
 ## Troubleshooting
 

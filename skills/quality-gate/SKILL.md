@@ -112,7 +112,9 @@ UTC timestamp, status, and exit code. Never edit the underscore example.
   `references/code-memory.md`, say so in the report and suggest the
   SQLite nomination. Do not add it during review: nominate after merge,
   naming the SHA that landed.
-- Record the task and commit with `sare edge add TEST task TASK` and `sare edge add TEST commit SHA`. Commit `graph/claims.sqlite3` with the pages. Then run `sare build local` and inspect graph errors.
+- Record the task and commit with `sare edge add TEST task TASK` and `sare edge add TEST commit SHA`.
+  Commit `graph/claims.sqlite3` with the pages. Check the stored references
+  with `sare edge list TEST`. Leave publication for the next owner-requested local build.
 
 ## 6. Report once, findings first
 

@@ -1,10 +1,13 @@
+#[path = "sare/policy.rs"]
+mod policy;
+
 use os::kg::{Ontology, Paths};
 use os::sare::{extract, fuse, retype, serve, viz};
 
 const USAGE: &str = "\
 sare — the thinking-os graph pipeline
 
-  sare build [pages|local]        extract + fuse + serve (local: pages + git, no network)
+  sare build [pages|local|all]    extract + fuse + serve (local: pages + git, no network)
   sare extract [all|pages|git|github|github-issues|linear]   (linear joins `all` once os.yaml has a `linear:` key)
   sare extract github --retry     retry failed scopes, reuse successful repositories
   sare migrate                    import legacy metadata and cached sources into SQLite
@@ -22,6 +25,8 @@ sare — the thinking-os graph pipeline
   sare retype [page] [--apply]
   sare viz --out FILE [--dot] [--iterations N]
   sare --version
+
+  os.yaml build_policy controls builds and extraction (allow, confirm, disabled).
 ";
 
 fn extract_all(paths: &Paths, ont: &Ontology, which: &str) -> os::kg::store::Result<i32> {
@@ -150,10 +155,32 @@ fn run() -> os::kg::store::Result<()> {
         println!("sare {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    let refresh = matches!(command.as_str(), "build" | "extract");
+    if refresh
+        && args
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "-h" | "--help"))
+    {
+        print!("{USAGE}");
+        return Ok(());
+    }
     let mut positional: Vec<String> = Vec::new();
     let mut i = 1;
     while i < args.len() {
         let token = &args[i];
+        if refresh {
+            match token.as_str() {
+                "--root" if args.get(i + 1).is_some() => {}
+                "--retry" if command == "extract" => {}
+                _ if token.starts_with('-') => {
+                    return Err(format!("invalid {command} option {token}").into());
+                }
+                _ if !positional.is_empty() => {
+                    return Err(format!("unexpected {command} argument {token}").into());
+                }
+                _ => {}
+            }
+        }
         if token == "--budget"
             || token == "--root"
             || token == "-d"
@@ -252,11 +279,10 @@ fn run() -> os::kg::store::Result<()> {
         }
         "build" => {
             let which = positional.first().map(String::as_str).unwrap_or("all");
-            let which = match which {
-                "pages" => "pages",
-                "local" => "local",
-                _ => "all",
-            };
+            if !matches!(which, "pages" | "local" | "all") {
+                return Err(format!("unknown build scope {which}").into());
+            }
+            let _lock = policy::acquire(&paths, "build", which)?;
             let mut code = extract_all(&paths, &ont, which)?;
             if code == 0 {
                 code = run_fuse(&paths, &ont, false, false, true);
@@ -271,6 +297,13 @@ fn run() -> os::kg::store::Result<()> {
             if flag("--retry") && which != "github" {
                 return Err("--retry requires extract github".into());
             }
+            if !matches!(
+                which,
+                "all" | "local" | "git" | "pages" | "github" | "github-issues" | "linear"
+            ) {
+                return Err(format!("unknown extractor {which}").into());
+            }
+            let _lock = policy::acquire(&paths, "extract", which)?;
             extract_all(
                 &paths,
                 &ont,

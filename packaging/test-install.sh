@@ -64,13 +64,12 @@ root="\${THINKING_OS_ROOT:-\$HOME/thinking-os}"
 case '$tool' in
   sare)
     case "\${1:-}" in
-      build)
+      build|extract|fuse|serve)
+        echo "\$*" >> "$TEMP_DIR/unexpected-build"
         mkdir -p "\$root/graph/views"
         : > "\$root/graph/graph.sqlite3"
         : > "\$root/graph/graph.sqlite3-journal"
         ;;
-      fuse) printf 'nodes 1 edges 0 rejected 0\\n' ;;
-      serve) mkdir -p "\$root/graph/views" ;;
     esac
     ;;
   zaindu)
@@ -138,7 +137,10 @@ case "$(readlink "$TEST_HOME/.claude/skills/graph")" in
 esac
 assert_file "$TEST_HOME/wiki/graph/ontology.yaml"
 assert_file "$TEST_HOME/config/install.conf"
+grep -qx 'build_policy: confirm' "$TEST_HOME/wiki/os.yaml" || fail 'missing build confirmation policy'
+printf 'build_policy: disabled\n' > "$TEST_HOME/wiki/os.yaml"
 check_event_files() {
+  [ ! -e "$TEMP_DIR/unexpected-build" ] || fail "installer ran a graph command: $(cat "$TEMP_DIR/unexpected-build")"
   for suffix in '' -journal -shm -wal .lock; do
     git -C "$TEST_HOME/wiki" check-ignore -q "graph/events.sqlite3$suffix" || fail "unignored SQLite file $suffix"
   done
@@ -189,6 +191,7 @@ run_installed "$TEST_HOME/bin/sare" --version | grep -q '0.0.2' || fail 'update 
 assert_file "$TEST_HOME/wiki/concepts/upstream-new.md"
 check_event_files
 assert_file "$TEMP_DIR/migrated"
+grep -qx 'build_policy: disabled' "$TEST_HOME/wiki/os.yaml" || fail "overwrote the build policy"
 grep -Fqx -- '- [x] owner edit' "$TEST_HOME/wiki/$legacy" || fail 'changed a legacy inbox file'
 git -C "$TEST_HOME/wiki" check-ignore -q inbox/events/2026-01-04.md || fail 'unignored legacy inbox'
 git -C "$TEST_HOME/wiki" show "HEAD:$legacy" | grep -Fqx -- '- [ ] legacy' || fail 'autocommit includes the inbox'

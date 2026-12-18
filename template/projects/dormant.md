@@ -18,7 +18,7 @@ everything here.
 
 When one gets meaningful activity: create `projects/<name>.md` (copy
 `example-project.md`), give it `summary:`, `status: active`, and `path:`. Record relationships
-with `sare edge add`, remove its row here and run `sare build pages`.
+with `sare edge add`, remove its row here and leave publication for the next requested build.
 
 ## Demote
 

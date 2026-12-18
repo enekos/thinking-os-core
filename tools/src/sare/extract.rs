@@ -380,50 +380,24 @@ fn valid_revision(revision: &str) -> bool {
     (7..=64).contains(&revision.len()) && revision.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+mod history;
+
 fn add_commit(
     abs: &str,
     rid: &str,
-    revision: &str,
-    evidence: &str,
+    sha: &str,
+    details: &history::Commit,
     memory_nodes: &mut BTreeMap<String, Node>,
     edges: &mut Vec<Edge>,
-    problems: &mut Vec<String>,
-) -> Option<String> {
-    let revision = revision.trim();
-    if !valid_revision(revision) {
-        problems.push(format!("{evidence}: commit must be an unambiguous SHA of 7-64 hex characters, got '{revision}'"));
-        return None;
-    }
-    let suffix = format!("{revision}^{{commit}}");
-    let Some(resolved) = kg::run(&["git", "-C", abs, "rev-parse", "--verify", &suffix], None, 120) else {
-        problems.push(format!("{evidence}: cannot resolve commit {revision} in {abs}"));
-        return None;
-    };
-    let full = resolved.lines().next().unwrap_or("").trim();
-    if !valid_revision(full) {
-        problems.push(format!("{evidence}: git returned an invalid commit id for {revision}"));
-        return None;
-    }
-    let cid = format!("commit:{rid}@{full}");
-    if memory_nodes.contains_key(&cid) {
-        return Some(cid);
-    }
-    let Some(details) = kg::run(&["git", "-C", abs, "show", "-s", "--format=%H%n%ct%n%s", full], None, 120) else {
-        problems.push(format!("{evidence}: cannot read commit {full} in {abs}"));
-        return None;
-    };
-    let mut lines = details.lines();
-    let sha = lines.next().unwrap_or(full).trim();
-    let Ok(epoch) = lines.next().unwrap_or("").trim().parse::<i64>() else {
-        problems.push(format!("{evidence}: commit {full} has no valid committer timestamp"));
-        return None;
-    };
-    let committed_at = crate::clock::stamp_at(epoch);
-    let subject = lines.next().unwrap_or("").trim();
+) -> String {
     let cid = format!("commit:{rid}@{sha}");
+    if memory_nodes.contains_key(&cid) {
+        return cid;
+    }
+    let committed_at = crate::clock::stamp_at(details.epoch);
     let mut commit = Node::new(&cid, "commit");
     commit.title = sha.chars().take(12).collect();
-    commit.summary = kg::clean(subject);
+    commit.summary = kg::clean(&details.subject);
     commit.updated = committed_at.clone();
     if let Some(nwo) = rid.strip_prefix("gh:") {
         commit.url = format!("https://github.com/{nwo}/commit/{sha}");
@@ -431,15 +405,7 @@ fn add_commit(
     memory_nodes.insert(cid.clone(), commit);
     edges.push(Edge::new(rid, "CONTAINS", &cid, &committed_at, "git", 0.9, abs));
 
-    let Some(changed) = kg::run(
-        &["git", "-C", abs, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", "--no-renames", sha],
-        None,
-        120,
-    ) else {
-        problems.push(format!("{evidence}: cannot list changed paths for {sha}"));
-        return Some(cid);
-    };
-    for name in changed.split('\0').filter(|name| !name.is_empty()) {
+    for name in &details.paths {
         let path_id = format!("path:{rid}:{name}");
         let path_node = memory_nodes.entry(path_id.clone()).or_insert_with(|| {
             let mut node = Node::new(&path_id, "path");
@@ -454,7 +420,7 @@ fn add_commit(
         edges.push(Edge::new(&cid, "TOUCHES", &path_id, &committed_at, "git", 0.9, sha));
         edges.push(Edge::new(rid, "CONTAINS", &path_id, &committed_at, "git", 0.9, abs));
     }
-    Some(cid)
+    cid
 }
 
 pub fn git(paths: &Paths, ont: &Ontology) -> kg::store::Result<Pull> {
@@ -541,16 +507,26 @@ pub fn git(paths: &Paths, ont: &Ontology) -> kg::store::Result<Pull> {
             }
             edges.push(Edge::new(&ont.canon(nid), "LIVES_IN", &rid, &since, "git", 0.9, &abs));
 
+            let mut recent = Vec::new();
             if code_memory && history > 0 {
                 let limit = history.to_string();
                 if let Some(log) = kg::run(
-                    &["git", "-C", &abs, "log", "--no-merges", "-n", &limit, "--format=%H"],
+                    &[
+                        "git",
+                        "-C",
+                        &abs,
+                        "log",
+                        "--no-merges",
+                        "-n",
+                        &limit,
+                        "--no-show-signature",
+                        "--no-notes",
+                        "--format=%H",
+                    ],
                     None,
                     120,
                 ) {
-                    for revision in log.lines().map(str::trim).filter(|line| !line.is_empty()) {
-                        add_commit(&abs, &rid, revision, nid, &mut memory_nodes, &mut edges, &mut problems);
-                    }
+                    recent.extend(log.lines().map(str::to_owned));
                 } else {
                     problems.push(format!("{nid}: cannot read bounded commit history in {abs}"));
                 }
@@ -594,23 +570,37 @@ pub fn git(paths: &Paths, ont: &Ontology) -> kg::store::Result<Pull> {
                     passing: passing_test(test_fm),
                 });
             }
+            let resolved = history::resolve(&abs, references.iter().map(|r| r.revision.trim()));
+            let selected = recent.iter().chain(
+                references
+                    .iter()
+                    .filter_map(|r| resolved.get(r.revision.trim())),
+            );
+            let commits = history::read(&abs, selected.map(String::as_str))?;
+            for sha in &recent {
+                let details = commits.get(sha).ok_or("missing recent commit")?;
+                add_commit(&abs, &rid, sha, details, &mut memory_nodes, &mut edges);
+            }
             let mut implemented: HashMap<String, Vec<String>> = HashMap::new();
             let mut tested_at: HashMap<String, Vec<String>> = HashMap::new();
-            for reference in references {
-                if reference.revision.is_empty() {
+            for reference in &references {
+                let revision = reference.revision.trim();
+                if revision.is_empty() {
                     continue;
                 }
-                let Some(cid) = add_commit(
-                    &abs,
-                    &rid,
-                    &reference.revision,
-                    &reference.evidence,
-                    &mut memory_nodes,
-                    &mut edges,
-                    &mut problems,
-                ) else {
+                if !valid_revision(revision) {
+                    problems.push(format!("{}: commit must be an unambiguous SHA of 7-64 hex characters, got '{revision}'", reference.evidence));
+                    continue;
+                }
+                let Some(sha) = resolved.get(revision) else {
+                    problems.push(format!(
+                        "{}: cannot resolve commit {revision} in {abs}",
+                        reference.evidence
+                    ));
                     continue;
                 };
+                let details = commits.get(sha).ok_or("missing referenced commit")?;
+                let cid = add_commit(&abs, &rid, sha, details, &mut memory_nodes, &mut edges);
                 let committed_at = memory_nodes.get(&cid).map(|node| node.updated.clone()).unwrap_or_default();
                 let since = if reference.since.is_empty() { &committed_at } else { &reference.since };
                 if reference.test {
@@ -634,7 +624,7 @@ pub fn git(paths: &Paths, ont: &Ontology) -> kg::store::Result<Pull> {
             if !ont.has_relation("EXEMPLIFIES") {
                 continue;
             }
-            let default_ref = default_branch(&abs);
+            let mut default_ref = None;
             for (tid, kind, task_path, task_fm) in &wiki {
                 if kind != "task" || task_projects.get(tid).is_none_or(|project| project != nid) {
                     continue;
@@ -658,7 +648,8 @@ pub fn git(paths: &Paths, ont: &Ontology) -> kg::store::Result<Pull> {
                     commits,
                     nominated,
                 };
-                let verdict = judge(&candidate, default_ref.as_deref(), ont.gate.max_exemplar_paths);
+                let branch = default_ref.get_or_insert_with(|| default_branch(&abs));
+                let verdict = judge(&candidate, branch.as_deref(), ont.gate.max_exemplar_paths);
                 if verdict.is_ok() {
                     let since = candidate
                         .commits
