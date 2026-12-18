@@ -47,6 +47,53 @@ fn key_of(e: &Edge) -> String {
     format!("{}\t{}\t{}", e.src, e.rel, e.dst)
 }
 
+enum MergePolicy {
+    FillMissing,
+    PrObservation,
+}
+
+// GitHub timestamps are UTC. Older checkpoints have dates only. A merge
+// is terminal even if a cached open row has more timestamp precision.
+fn reduce_node(current: &mut Node, incoming: Node, observed: &str, previous: &str) {
+    let policy = match (current.kind.as_str(), incoming.kind.as_str()) {
+        ("pr", "pr") if !incoming.status.is_empty() => MergePolicy::PrObservation,
+        _ => MergePolicy::FillMissing,
+    };
+    match policy {
+        MergePolicy::FillMissing => {
+            for col in kg::NODE_COLS {
+                if current.field(col).is_empty() && !incoming.field(col).is_empty() {
+                    current.set(col, incoming.field(col));
+                }
+            }
+        }
+        MergePolicy::PrObservation => {
+            let rank = |n: &Node| (n.status == "merged", !n.status.is_empty());
+            if (
+                rank(&incoming),
+                incoming.updated.trim_end_matches('Z'),
+                observed,
+            ) >= (
+                rank(current),
+                current.updated.trim_end_matches('Z'),
+                previous,
+            ) {
+                // Empty checks clear an older failure. Never mix observations.
+                current.status = incoming.status;
+                current.state = incoming.state;
+                current.summary = incoming.summary;
+                current.updated = incoming.updated;
+                if !incoming.title.is_empty() {
+                    current.title = incoming.title;
+                }
+                if !incoming.url.is_empty() {
+                    current.url = incoming.url;
+                }
+            }
+        }
+    }
+}
+
 pub fn fuse(paths: &Paths, ont: &Ontology) -> store::Result<Fused> {
     let services = kg::claims::Claims::load(paths)?.services;
     let mut db = store::writer(paths)?;
@@ -59,20 +106,17 @@ pub fn fuse(paths: &Paths, ont: &Ontology) -> store::Result<Fused> {
         let id = service.id.clone();
         nodes.insert(&id, service);
     }
+    let mut github_stamp = String::new();
     for name in SOURCES {
         let raw = store::source(&tx, name)?;
+        if name == "github" {
+            github_stamp.clone_from(&raw.extracted_at);
+        }
         for mut n in raw.nodes {
             let id = ont.canon(&n.id);
             n.id = id.clone();
             match nodes.get_mut(&id) {
-                Some(cur) => {
-                    for col in kg::NODE_COLS {
-                        let incoming = n.field(col);
-                        if !incoming.is_empty() && cur.field(col).is_empty() {
-                            cur.set(col, incoming);
-                        }
-                    }
-                }
+                Some(cur) => reduce_node(cur, n, &raw.extracted_at, &github_stamp),
                 None => nodes.insert(&id, n),
             }
         }

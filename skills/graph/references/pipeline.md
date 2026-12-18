@@ -105,6 +105,9 @@ ontology is wrong — or that pages carry genuinely broken `[[links]]`.
   thing across surface forms: a GitHub login and a wiki person slug are one node.
 - **Node attributes** merge non-destructively: a value a page declares beats a
   projected blank; a projected value fills a blank the page left.
+- **PR observations** keep lifecycle, checks and failure details together. A merge
+  is terminal. Otherwise the latest GitHub update wins, with observation time
+  breaking ties. An empty failure list clears earlier failures.
 - **Edge conflicts** resolve by `higher-conf-then-newer`; the loser's provenance
   is appended to the winner's `evidence`, so both are recorded.
 - Git preserves `graph/claims.sqlite3`. Re-extraction rebuilds mirrored rows.

@@ -178,10 +178,10 @@ impl Graph {
 
     fn pr_line(&self, id: &str) -> String {
         let status = self.attr(id, "status");
-        let flag = if status.contains("red") {
+        let flag = if status.contains("red") || self.attr(id, "state").contains("red") {
             let why = self.attr(id, "summary");
             format!(" 🔴 {}", if why.is_empty() { "failing".to_string() } else { why })
-        } else if status.contains("draft") {
+        } else if status.contains("draft") || self.attr(id, "state").contains("draft") {
             " (draft)".to_string()
         } else {
             String::new()
@@ -214,7 +214,13 @@ impl Graph {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        mine.sort_by_key(|id| (!self.attr(id, "status").contains("red"), id.clone()));
+        mine.sort_by_key(|id| {
+            (
+                !(self.attr(id, "status").contains("red")
+                    || self.attr(id, "state").contains("red")),
+                id.clone(),
+            )
+        });
         let reviewing: BTreeSet<String> = self
             .edges
             .iter()
