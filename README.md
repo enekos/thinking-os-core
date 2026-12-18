@@ -98,6 +98,9 @@ source extraction and the full build behind `sare today --refresh`.
 | `disabled` | Refuse builds and extraction. Queries and offline briefings stay available. |
 | `allow` | Preserve direct CLI use for existing wikis that omit the setting. |
 
+A command wrapper can set `SARE_REQUIRE_CONFIRMATION=1` to ask on every wiki,
+including older checkouts without a policy. `disabled` still blocks the run.
+
 Only one build or extraction per wiki can run or await approval at a time.
 Concurrent requests exit immediately. macOS runs accepted work at background
 priority. Git history is read in batches of up to 64 commits per repository.

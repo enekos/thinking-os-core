@@ -20,13 +20,17 @@ struct Settings {
     build_policy: Policy,
 }
 
-fn policy(paths: &Paths) -> Result<Policy> {
+fn policy(paths: &Paths, require_confirmation: bool) -> Result<Policy> {
     let path = paths.config();
-    if !path.try_exists()? {
-        return Ok(Policy::Allow);
-    }
-    let settings: Settings = serde_yaml::from_str(&fs::read_to_string(path)?)?;
-    Ok(settings.build_policy)
+    let settings: Settings = if path.try_exists()? {
+        serde_yaml::from_str(&fs::read_to_string(path)?)?
+    } else {
+        Settings::default()
+    };
+    Ok(match settings.build_policy {
+        Policy::Allow if require_confirmation => Policy::Confirm,
+        policy => policy,
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -63,7 +67,8 @@ fn request(paths: &Paths, operation: &str, ask: impl FnOnce(&str) -> Result<bool
         .open(paths.graph().join("graph.sqlite3.lock"))?;
     lock.try_lock()
         .map_err(|e| format!("graph build already running or lock unavailable: {e}"))?;
-    match policy(paths)? {
+    let require_confirmation = std::env::var("SARE_REQUIRE_CONFIRMATION").as_deref() == Ok("1");
+    match policy(paths, require_confirmation)? {
         Policy::Disabled => return Err("graph builds are disabled by os.yaml".into()),
         Policy::Confirm => {
             let question = format!("Run sare {operation} for {}?", paths.root.display());
@@ -94,6 +99,23 @@ pub(super) fn acquire(paths: &Paths, command: &str, source: &str) -> Result<File
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn machine_confirmation_can_only_tighten_the_wiki_policy() {
+        let root = std::env::temp_dir().join(format!("sare-machine-{}", std::process::id()));
+        let paths = Paths { root };
+        fs::create_dir(&paths.root).unwrap();
+        assert!(matches!(policy(&paths, false).unwrap(), Policy::Allow));
+        assert!(matches!(policy(&paths, true).unwrap(), Policy::Confirm));
+        for mode in ["allow", "confirm"] {
+            fs::write(paths.config(), format!("build_policy: {mode}\n")).unwrap();
+            assert!(matches!(policy(&paths, true).unwrap(), Policy::Confirm));
+        }
+        fs::write(paths.config(), "build_policy: disabled\n").unwrap();
+        assert!(matches!(policy(&paths, true).unwrap(), Policy::Disabled));
+        fs::remove_dir_all(paths.root).unwrap();
+    }
+
     #[test]
     fn approval_expires_after_one_run_and_denial_releases_the_lock() {
         let root = std::env::temp_dir().join(format!("sare-policy-{}", std::process::id()));
