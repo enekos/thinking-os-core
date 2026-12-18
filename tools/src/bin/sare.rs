@@ -12,6 +12,7 @@ sare — the thinking-os graph pipeline
   sare edge add|remove PAGE REL|FIELD TARGET
   sare fuse [--strict]
   sare serve
+  sare context QUERY [--budget BYTES]   ranked local JSON with evidence (default 8192)
   sare today [--refresh]          bounded JSON briefing inputs (offline by default)
   sare hop <node> [-d N]
   sare why <node>
@@ -150,7 +151,12 @@ fn run() -> os::kg::store::Result<()> {
     let mut i = 1;
     while i < args.len() {
         let token = &args[i];
-        if token == "--root" || token == "-d" || token == "--out" || token == "--iterations" {
+        if token == "--budget"
+            || token == "--root"
+            || token == "-d"
+            || token == "--out"
+            || token == "--iterations"
+        {
             i += 2;
             continue;
         }
@@ -200,6 +206,23 @@ fn run() -> os::kg::store::Result<()> {
     };
 
     let code = match command.as_str() {
+        "context" => {
+            let [query] = positional.as_slice() else {
+                return Err("sare context requires one quoted query".into());
+            };
+            let budget = if flag("--budget") {
+                value("--budget")
+                    .ok_or("missing --budget bytes")?
+                    .parse::<usize>()?
+            } else {
+                8192
+            };
+            println!(
+                "{}",
+                os::sare::context::search(&paths, &ont, query, budget)?
+            );
+            0
+        }
         "migrate" => {
             os::kg::claims::migrate(&paths)?;
             0

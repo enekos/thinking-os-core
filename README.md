@@ -245,3 +245,19 @@ repositories and records exact-commit evidence when the wiki supports it.
 - **The frozen Python oracle** and its byte-identical differential test.
 - **Personal tooling** — go-live watchdogs, notification hooks, machine-specific
   paths. zaindu sends no notifications.
+
+## Find context for an agent
+
+`sare context "why did we choose SQLite" --budget 4000` prints one JSON
+object. The budget counts UTF-8 bytes including the newline (256–65536,
+default 8192). The query is literal text. Weighted reciprocal rank fusion
+combines SQLite FTS5, Ikusi search and one-hop evidence from the strongest
+matches. Exact IDs get priority. Results include up to 24 nodes and name
+their signals. `via` preserves the direction and provenance of an edge.
+
+The graph revision identifies the published metadata. Search reads current
+wiki text into memory only, up to 64 KiB per page and 32 MiB total. It skips
+symlinks and external repository paths. `body_scan_limited` indicates missing
+or clipped text. `truncated` indicates omitted candidates within the ranked
+lists. A very small budget can reduce the top hit to its ID, kind and signals.
+No embeddings, network calls or stored Markdown bodies are required.

@@ -1,3 +1,4 @@
+pub mod context;
 pub mod extract;
 pub mod fuse;
 mod github;
