@@ -312,3 +312,43 @@ fn unchanged_build_keeps_revision_and_repairs_only_damaged_outputs() {
         1
     );
 }
+
+#[test]
+fn context_finds_body_only_terms_and_retains_directed_evidence_within_budget() {
+    let wiki = Wiki::new("context");
+    fs::write(
+        wiki.0.root.join("projects/app.md"),
+        "---\ntitle: Application\n---\nA unique caféneedle in the body",
+    )
+    .unwrap();
+    fs::write(
+        wiki.0.root.join("projects/lib.md"),
+        "---\ntitle: Support\n---\n",
+    )
+    .unwrap();
+    wiki.run(&["edge", "add", "app", "DEPENDS_ON", "lib"]);
+    wiki.run(&["build", "pages"]);
+    let query = ["context", "caféneedle", "--budget", "2000"];
+    let result = wiki.run(&query);
+    assert_eq!(result, wiki.run(&query));
+    let json: serde_json::Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(json["items"][0]["id"], "app");
+    assert_eq!(json["items"][1]["id"], "lib");
+    assert_eq!(json["items"][1]["via"]["src"], "app");
+    assert_eq!(json["items"][1]["via"]["rel"], "DEPENDS_ON");
+    assert_eq!(json["items"][1]["via"]["provenance"], "page");
+    let small = wiki.run(&["context", "caféneedle", "--budget", "256"]);
+    assert!(small.len() <= 256);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&small).unwrap()["truncated"],
+        true
+    );
+    let literal = wiki.run(&["context", "\"app\" OR *"]);
+    assert!(serde_json::from_str::<serde_json::Value>(&literal).is_ok());
+    let bad = Command::new(env!("CARGO_BIN_EXE_sare"))
+        .args(["context", "app", "--budget", "1", "--root"])
+        .arg(&wiki.0.root)
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+}

@@ -177,7 +177,7 @@ impl Store {
         }
     }
 
-    pub(super) fn revision(&self) -> String {
+    pub(crate) fn revision(&self) -> String {
         self.stamp.clone()
     }
 
