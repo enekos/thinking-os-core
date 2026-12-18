@@ -10,6 +10,8 @@ that agents open in a Rex pane (`skills/orri`).
 ## Find the right entry point
 
 - CLI: `tools/src/bin/`; graph: `tools/src/sare/`; watcher: `tools/src/watch/`.
+- Write new automation and evaluation scripts in Rust. The offline agent
+  evaluator lives in `tools/evals/` and runs under Cargo.
 - Skill change: read its `SKILL.md` and only the relevant references.
 - Rust: read `template/concepts/rust-style-guide.md`; public types/API also
   `rust-type-driven-design.md`; concurrency also

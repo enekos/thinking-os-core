@@ -45,5 +45,9 @@ path = "src/bin/sare.rs"
 name = "ikusi"
 path = "src/bin/ikusi.rs"
 
+[[bin]]
+name = "sare-eval"
+path = "evals/main.rs"
+
 [target."cfg(unix)".dependencies]
 rustix = { version = "1.1", features = ["event", "process"] }

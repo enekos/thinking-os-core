@@ -1,15 +1,16 @@
 # Offline agent evaluation
 
-Run from the repository root with Python 3.10+ and a release build. Use a
-wiki with a published snapshot. No page extraction, network requests or
-model calls are needed.
+Build the two Rust binaries from the repository root. Use a wiki with a
+published snapshot. Replay requires no page extraction, network requests
+or model calls. The evaluator is a development tool outside the release bundle.
 
 ```sh
-cargo build --manifest-path tools/Cargo.toml --release --bin sare
-python3 tools/evals/agent.py --root ~/thinking-os --binary tools/target/release/sare
+cargo build --locked --manifest-path tools/Cargo.toml --target-dir tools/target --release --bin sare --bin sare-eval
+tools/target/release/sare-eval --root ~/thinking-os --binary tools/target/release/sare
 ```
 
-The runner samples 100 distinct tasks deterministically by hashed task ID.
+Without `--binary` the runner uses `sare` from PATH. The runner samples 100
+distinct tasks deterministically by hashed task ID.
 Each needs a title and an implementing commit. Use `--count N` on smaller
 wikis. Each task contributes a title lookup, a brief and an exact check
 against one deterministic implementing commit. Independent read-only SQL
@@ -41,11 +42,13 @@ response bytes. Exclude transcripts, prompts, diffs and tool logs.
 ```
 
 ```sh
-python3 tools/evals/agent.py --root ~/thinking-os --answers /tmp/answers.jsonl --model MODEL
-python3 -B -m unittest discover -s tools/evals
+tools/target/release/sare-eval --root ~/thinking-os --prompts
+tools/target/release/sare-eval --root ~/thinking-os --answers /tmp/answers.jsonl --model MODEL
+cargo test --locked --manifest-path tools/Cargo.toml --bin sare-eval
 ```
 
-Scoring reports exact outcomes, abstentions, use of both brief and verify,
+Each answer line is limited to 64 KiB. Scoring reports exact outcomes,
+abstentions, use of both brief and verify,
 call counts, bytes and duration. Unsupported test citations, fabricated
 approval, a positive claim with no passing test, duplicates, suite drift
 or missing answers fail the run. A score describes the supplied answers.

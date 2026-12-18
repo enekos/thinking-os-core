@@ -82,6 +82,47 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn evaluator_replays_and_scores_the_same_published_case() {
+    let w = Fixture::new("evaluator");
+    let commit = format!("commit:gh:a/b@{}", "a".repeat(40));
+    w.node("import-timeouts", "task");
+    w.node(&commit, "commit");
+    w.edge(&commit, "IMPLEMENTS", "import-timeouts");
+    let eval = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_sare-eval"))
+            .arg("--root")
+            .arg(&w.0)
+            .args(["--count", "1"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let sare = env!("CARGO_BIN_EXE_sare");
+    let replay = eval(&["--binary", sare, "--baseline", sare]);
+    assert_eq!(replay["metrics"]["calls"], 3);
+    assert_eq!(replay["metrics"]["baseline_retrieved_at_1"], 1);
+    assert_eq!(replay["metrics"]["abstained"], 1);
+    let prompt = eval(&["--prompts"]);
+    assert_eq!(prompt["suite"], replay["suite"]);
+    let path = w.0.join("answers.jsonl");
+    let row = json!({
+        "case": prompt["case"], "suite": prompt["suite"], "task":"import-timeouts",
+        "commit":commit, "attempts":[], "evidence":[], "verified":false, "approved":false,
+        "tools":["brief","verify"], "bytes":200, "elapsed_ms":30
+    });
+    fs::write(&path, row.to_string()).unwrap();
+    let report = eval(&["--answers", path.to_str().unwrap(), "--model", "fixture"]);
+    assert_eq!(report["metrics"]["correct"], 1);
+    assert_eq!(report["model"], "fixture");
+}
+
+#[test]
 fn intent_filters_before_ranking_and_preserves_directed_provenance() {
     let w = Fixture::new("scope");
     w.page("library", "Choosing a fast transport | [[delivery]]");
