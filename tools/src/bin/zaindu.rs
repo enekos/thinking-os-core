@@ -13,6 +13,7 @@ zaindu — GitHub and Linear state changes as events for the thinking-os graph
   zaindu events [--kind K] [--subject ID] [--since YYYY-MM-DD] [--limit N] [--root DIR]
   zaindu proposals [--date YYYY-MM-DD] [--all] [--root DIR]
   zaindu proposals (--add TEXT | --edit ID --text TEXT | --done ID | --reopen ID | --archive ID) [--root DIR]
+  zaindu approvals [--approve TOKEN | --reject TOKEN | --edit TOKEN --action FILE] [--root DIR]
   zaindu migrate-inbox [--remove-files] [--root DIR]
   zaindu status [--root DIR]
   zaindu --version
@@ -51,6 +52,9 @@ fn parse_args() -> Result<Args, String> {
                     | "done"
                     | "reopen"
                     | "archive"
+                    | "approve"
+                    | "reject"
+                    | "action"
             );
             if takes_value {
                 let value = raw
@@ -314,6 +318,46 @@ fn proposals(args: &Args) -> Result<i32, String> {
     Ok(0)
 }
 
+fn approvals(args: &Args) -> Result<i32, String> {
+    use store::runs::approval::{self, Decision};
+    let root = resolve_root(args.get("root"));
+    let count = args.flags.len() - usize::from(args.get("root").is_some());
+    if !args.switches.is_empty() {
+        return Err("unexpected approval flag".into());
+    }
+    let report = match (
+        count,
+        args.get("approve"),
+        args.get("reject"),
+        args.get("edit"),
+        args.get("action"),
+    ) {
+        (0, None, None, None, None) => {
+            let mut requests = approval::pending(&root).map_err(|e| e.to_string())?;
+            let truncated = requests.len() > 100;
+            requests.truncate(100);
+            serde_json::json!({"requests":requests,"truncated":truncated})
+        }
+        (1, Some(token), None, None, None) => {
+            approval::decide(&root, token, Decision::Approve).map_err(|e| e.to_string())?
+        }
+        (1, None, Some(token), None, None) => {
+            approval::decide(&root, token, Decision::Reject).map_err(|e| e.to_string())?
+        }
+        (2, None, None, Some(token), Some(file)) => {
+            approval::decide(&root, token, Decision::Edit(std::path::Path::new(file)))
+                .map_err(|e| e.to_string())?
+        }
+        _ => {
+            return Err(
+                "choose --approve TOKEN, --reject TOKEN or --edit TOKEN --action FILE".into(),
+            );
+        }
+    };
+    println!("{report}");
+    Ok(0)
+}
+
 fn migrate_inbox(args: &Args) -> Result<i32, String> {
     if args.flags.keys().any(|s| s != "root") || args.switches.iter().any(|s| s != "remove-files") {
         return Err("expected migrate-inbox [--remove-files] [--root DIR]".into());
@@ -391,6 +435,7 @@ fn main() {
     let result = parse_args().and_then(|args| match args.command.as_str() {
         "poll" => poll(&args),
         "events" => show_events(&args),
+        "approvals" => approvals(&args),
         "proposals" => proposals(&args),
         "migrate-inbox" => migrate_inbox(&args),
         "status" => show_status(&args),

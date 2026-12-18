@@ -1,5 +1,6 @@
 //! Durable coordination for skill-owned workers. No commands, transcripts, or
 //! model output are stored. Workers own execution and return artifact paths.
+pub mod approval;
 use super::{PollWriter, Result, reader};
 use crate::{clock, kg::version};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -31,6 +32,8 @@ struct Spec {
     artifact: String,
     #[serde(default)]
     role: Role,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    action: Option<approval::Action>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -53,6 +56,9 @@ struct Task {
 #[serde(tag = "status", rename_all = "snake_case")]
 enum State {
     Pending,
+    Waiting(approval::Review),
+    Approved(approval::Review),
+    Rejected,
     Running { inputs: String },
     Failed,
     Complete { inputs: String, output: String },
@@ -108,6 +114,9 @@ impl Run {
         let mut pending = BTreeMap::new();
         let mut writers = BTreeMap::new();
         for spec in plan.tasks {
+            if let Some(action) = &spec.action {
+                action.validate()?;
+            }
             if spec.id.is_empty()
                 || spec.id.len() > 64
                 || !spec
@@ -185,19 +194,31 @@ impl Run {
     fn stale(&self, root: &Path) -> BTreeSet<String> {
         let mut invalid = BTreeSet::new();
         for task in &self.tasks {
-            let State::Complete { inputs, output } = &task.state else {
-                continue;
+            let inputs = match &task.state {
+                State::Complete { inputs, output } => {
+                    if !file_hash(root, &task.spec.artifact).is_ok_and(|hash| hash == *output) {
+                        invalid.insert(task.spec.id.clone());
+                        continue;
+                    }
+                    inputs
+                }
+                State::Waiting(review) | State::Approved(review) => &review.inputs,
+                _ => continue,
             };
             if task.spec.needs.iter().any(|n| invalid.contains(n))
                 || !self
                     .inputs(root, &task.spec)
                     .is_ok_and(|hash| hash == *inputs)
-                || !file_hash(root, &task.spec.artifact).is_ok_and(|hash| hash == *output)
             {
                 invalid.insert(task.spec.id.clone());
             }
         }
         invalid
+    }
+
+    fn blocked_by_drift(&self, root: &Path, task: &Task) -> bool {
+        let invalid = self.stale(root);
+        invalid.contains(&task.spec.id) || task.spec.needs.iter().any(|id| invalid.contains(id))
     }
 
     fn ready(&self) -> Vec<&str> {
@@ -209,8 +230,10 @@ impl Run {
         self.tasks
             .iter()
             .filter(|task| {
-                matches!(task.state, State::Pending)
-                    && task.attempts < MAX_ATTEMPTS
+                matches!(
+                    (&task.state, &task.spec.action),
+                    (State::Pending, None) | (State::Approved(_), Some(_))
+                ) && task.attempts < MAX_ATTEMPTS
                     && task.spec.needs.iter().all(|id| {
                         self.task(id)
                             .is_ok_and(|t| matches!(t.state, State::Complete { .. }))
@@ -244,13 +267,18 @@ impl Run {
             .ok_or("unknown task")?;
         let task = &self.tasks[i];
         if op == "claim" && args.len() == 2 {
-            if !self.stale(root).is_empty() {
+            if self.blocked_by_drift(root, task) {
                 return Err("stale artifacts, resume the run first".into());
             }
             if !self.ready().contains(&id.as_str()) {
                 return Err("task blocked, exhausted or already claimed".into());
             }
             let inputs = self.inputs(root, &task.spec)?;
+            if let State::Approved(review) = &task.state
+                && review.inputs != inputs
+            {
+                return Err("approval inputs changed".into());
+            }
             self.tasks[i].attempts += 1;
             self.tasks[i].state = State::Running { inputs };
             return Ok(());
@@ -264,7 +292,7 @@ impl Run {
         let state = match op {
             "fail" => State::Failed,
             "complete" => {
-                if !self.stale(root).is_empty() || self.inputs(root, &task.spec)? != *inputs {
+                if self.blocked_by_drift(root, task) || self.inputs(root, &task.spec)? != *inputs {
                     return Err("inputs changed, fail this attempt and resume".into());
                 }
                 State::Complete {
@@ -371,6 +399,13 @@ pub fn command(root: &Path, args: &[String]) -> Result<Value> {
                 let mut report = run.report(id);
                 report["stale"] = json!(run.stale(root));
                 return Ok(report);
+            }
+            if op == "request"
+                && let [name] = rest
+            {
+                run.request(root, id, generation, name)?;
+                save(root, &run, Some((id, generation)))?;
+                return Ok(run.report(id));
             }
             let mut action = vec![op.clone()];
             action.extend_from_slice(rest);

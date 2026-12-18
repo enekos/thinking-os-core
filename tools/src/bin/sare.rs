@@ -14,6 +14,7 @@ sare — the thinking-os graph pipeline
   sare serve
   sare context QUERY [--budget BYTES]   ranked local JSON with evidence (default 8192)
   sare run start PLAN.json | list | inspect ID | resume ID
+  sare run request ID TASK        queue an exact action for human review
   sare run claim ID TASK | complete ID TASK ATTEMPT | fail ID TASK ATTEMPT
   sare today [--refresh]          bounded JSON briefing inputs (offline by default)
   sare hop <node> [-d N]

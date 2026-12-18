@@ -302,3 +302,41 @@ eligible again within the attempt limit. A running claim survives a crash.
 Reconcile the worker before explicitly completing or failing its current
 attempt. An old attempt cannot complete a newer one. Keep secrets, transcripts
 and tool logs out of plans. Inspection and listing are read-only.
+
+## Pause for a human decision
+
+For a task that crosses an external boundary, include an explicit `action`.
+Use a precise target and arguments, including immutable identifiers such as a
+commit SHA or artifact digest. List the local files that must stay unchanged.
+For example, the following task requires a receipt after the owner acts.
+
+```json
+{"tasks":[{"id":"publish","inputs":["output/release.json"],
+  "artifact":"output/receipt.json",
+  "action":{"kind":"publish","target":"demo/releases","args":{"tag":"v1.0.0"}}}]}
+```
+
+1. The coordinator queues the task with `sare run request 1 publish` after
+   its dependencies complete. The owner reviews `zaindu approvals` or the
+   `approvals` section of `sare today`.
+2. The owner chooses `zaindu approvals --approve TOKEN` or
+   `zaindu approvals --reject TOKEN`. To revise the exact operation, use
+   `zaindu approvals --edit TOKEN --action action.json` with the replacement
+   action object only. Editing issues a fresh request and requires review.
+3. The coordinator claims the approved task with `sare run claim 1 publish`.
+   Inspect the returned action, verify the external target and preconditions
+   immediately before the operation, then record its receipt with
+   `sare run complete 1 publish 1`. Reconcile an interrupted external action
+   with the destination before recording success or failure.
+
+Supported kinds are push, merge, publish, send, delete and deploy. Arguments are
+a non-empty map of strings. Keep credentials and sensitive payloads out of the
+inbox. An approval covers one claim. Changed inputs require resume and a new
+request. Rejection stops that task. A separate plan is required to reconsider
+a rejected operation. Pending lists are bounded to 100 in Zaindu and 20 in
+Today. Approvals are independent of proposal checkboxes.
+
+This is a local coordination protocol. Anyone with write access to the private
+wiki can record a decision. A token identifies the exact request and carries
+no identity proof. The tools do not invoke external actions, enforce remote
+authorization, or guarantee exactly-once delivery.

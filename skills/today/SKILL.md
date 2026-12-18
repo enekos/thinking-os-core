@@ -129,3 +129,6 @@ For dispatches spanning sessions, check `sare run list` and inspect existing
 claims before launching another worker. Record the run ID beside the artifact
 in the briefing. Follow the fan skill's claim and completion protocol. A run
 never raises the daily dispatch cap.
+
+Surface pending `approvals` as owner decisions. Never treat them as mechanical
+dispatches. Checking off a proposal grants no permission to act.
