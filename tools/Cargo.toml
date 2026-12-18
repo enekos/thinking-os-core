@@ -44,3 +44,6 @@ path = "src/bin/sare.rs"
 [[bin]]
 name = "ikusi"
 path = "src/bin/ikusi.rs"
+
+[target."cfg(unix)".dependencies]
+rustix = { version = "1.1", features = ["event", "process"] }
