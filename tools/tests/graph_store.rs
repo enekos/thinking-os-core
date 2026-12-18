@@ -209,3 +209,63 @@ fn pr_snapshots_replace_lifecycle_and_clear_old_checks_together() {
         Some(&watch)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn refresh_one_repository_retain_another_and_retry_only_failures() {
+    use std::os::unix::fs::PermissionsExt;
+    let wiki = Wiki::new("scopes");
+    let root = &wiki.0.root;
+    fs::write(root.join("os.yaml"), "github_issues: false\n").unwrap();
+    let gh = root.join("gh");
+    fs::write(&gh, r#"#!/bin/sh
+if [ "$1" = search ]; then
+  echo '[{"repository":{"nameWithOwner":"org/a"}},{"repository":{"nameWithOwner":"org/b"}}]'
+  exit 0
+fi
+echo "$4" >> "$TEST_ROOT/calls"
+case "$PHASE/$4" in
+  partial/org/b) exit 1 ;;
+  partial/org/a) number=43 ;;
+  retry/*) echo '[]'; exit 0 ;;
+  *) number=42 ;;
+esac
+echo "[{\"number\":$number,\"title\":\"Change\",\"updatedAt\":\"2026-04-04T11:00:00Z\",\"author\":{\"login\":\"sam\"}}]"
+"#).unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    let run = |phase: &str, args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_sare"))
+            .args(args)
+            .arg("--root")
+            .arg(root)
+            .env("PATH", root)
+            .env("TEST_ROOT", root)
+            .env("PHASE", phase)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    run("initial", &["extract", "github"]);
+    let today: serde_json::Value =
+        serde_json::from_str(&run("partial", &["today", "--refresh"])).unwrap();
+    assert!(today["warnings"].to_string().contains("org/b"));
+    assert!(today["github_scopes"]["gh:org/b"]["last_success"].is_string());
+    let has = |id: &str| {
+        kg::load_raw(&wiki.0, "github")
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|n| n.id == id)
+    };
+    assert!(has("gh:org/a#43") && has("gh:org/b#42") && !has("gh:org/a#42"));
+    fs::write(root.join("calls"), "").unwrap();
+    run("retry", &["extract", "github", "--retry"]);
+    assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "org/b\n");
+    assert!(!has("gh:org/b#42") && has("gh:org/a#43") && has("sam"));
+    assert!(!wiki.run(&["today"]).contains("cannot list PRs"));
+}

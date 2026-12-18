@@ -84,7 +84,14 @@ plus older commits explicitly named by tasks and test results. Commit bodies,
 diffs, file contents, tool calls and transcripts are never extracted. See
 [code-memory.md](code-memory.md).
 
-A failed or partial remote read keeps the last complete snapshot and reports a warning.
+GitHub PR lists refresh per repository. An empty complete list retires that
+repository’s PRs. Failed, malformed or oversized lists (over 500 open PRs)
+retain cached rows. Incomplete discovery keeps unseen repositories too.
+`sare today` reports `github_scopes` with last success and warnings. Run
+`sare extract github --retry` to rediscover repositories and retry failed or
+new ones, then `sare fuse` and `sare serve`. The top-level GitHub timestamp
+records the last complete sweep. Other remote sources retain their last
+complete snapshot on failure.
 
 No stage calls an LLM: structured sources (`gh --json`, `git`, YAML
 frontmatter) need no model. An LLM would only be needed to extract from prose.

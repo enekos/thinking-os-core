@@ -83,6 +83,19 @@ pub(crate) fn replace_source(
 ) -> Result<()> {
     let mut db = writer(paths)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    write_source(&tx, name, stamp, nodes, edges, held)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(crate) fn write_source(
+    tx: &rusqlite::Transaction<'_>,
+    name: &str,
+    stamp: &str,
+    nodes: &[Node],
+    edges: &[Edge],
+    held: &[(String, String, String)],
+) -> Result<()> {
     tx.execute("DELETE FROM sources WHERE name=?", [name])?;
     tx.execute("INSERT INTO sources VALUES (?,?)", (name, stamp))?;
     {
@@ -106,7 +119,6 @@ pub(crate) fn replace_source(
             }
         }
     }
-    tx.commit()?;
     Ok(())
 }
 

@@ -106,6 +106,7 @@ pub fn fuse(paths: &Paths, ont: &Ontology) -> store::Result<Fused> {
         let id = service.id.clone();
         nodes.insert(&id, service);
     }
+    let scopes = super::github::read_scopes(&tx)?;
     let mut github_stamp = String::new();
     for name in SOURCES {
         let raw = store::source(&tx, name)?;
@@ -116,7 +117,14 @@ pub fn fuse(paths: &Paths, ont: &Ontology) -> store::Result<Fused> {
             let id = ont.canon(&n.id);
             n.id = id.clone();
             match nodes.get_mut(&id) {
-                Some(cur) => reduce_node(cur, n, &raw.extracted_at, &github_stamp),
+                Some(cur) => {
+                    let previous = id
+                        .split_once('#')
+                        .and_then(|(repo, _)| scopes.get(repo))
+                        .and_then(|scope| scope.last_success.as_deref())
+                        .unwrap_or(&github_stamp);
+                    reduce_node(cur, n, &raw.extracted_at, previous);
+                }
                 None => nodes.insert(&id, n),
             }
         }
