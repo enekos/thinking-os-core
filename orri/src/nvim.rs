@@ -1,4 +1,4 @@
-//! Neovim is the reader and the editor. Orri ships one Lua file for the look
+//! Neovim is the reader and the editor. Orri ships Lua for the look
 //! and talks to a running pane through Neovim's own server socket.
 use std::fs;
 use std::io::Read;
@@ -13,7 +13,7 @@ use anyhow::{Context, Error, Result, bail, ensure};
 use crate::doc::Doc;
 
 const RUNTIME: &str = include_str!("orri.lua");
-const DEMO: &str = include_str!("demo.md");
+const DEMO: &str = include_str!("../examples/echoes.md");
 const REPLY_LIMIT: u64 = 4096;
 
 pub(crate) fn cache() -> Result<PathBuf> {
@@ -46,7 +46,7 @@ fn publish(name: &str, text: &str) -> Result<PathBuf> {
 }
 
 pub(crate) fn demo() -> Result<Doc> {
-    let path = publish("demo.md", DEMO)?;
+    let path = publish("echoes.md", DEMO)?;
     Doc::new(path.to_str().context("The cache path is not UTF-8")?, None)
 }
 
@@ -66,6 +66,15 @@ fn command(doc: &Doc, listen: Option<&Path>, own: bool) -> Result<Command> {
             .arg(&runtime);
     } else {
         nvim.args(["--clean", "-u"]).arg(&runtime);
+    }
+    if !own && (listen.is_some() || std::env::var_os("REX_BLOCK").is_some()) {
+        nvim.env("ORRI_READER", std::env::current_exe()?).env(
+            "ORRI_PAPER_LUA",
+            publish("paper.lua", include_str!("paper.lua"))?,
+        );
+        if doc.line().is_some() {
+            nvim.env("ORRI_START_EDIT", "1");
+        }
     }
     if let Some(socket) = listen {
         nvim.arg("--listen").arg(socket);

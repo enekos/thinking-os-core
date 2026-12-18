@@ -1,9 +1,53 @@
 # Orri
 
-Read and edit a Markdown document in a terminal pane. Orri is Neovim with
-one bundled Lua file: headings, tables, checklists, quotes, code blocks and
-front matter are drawn for reading, and the text is one key away from
-editing. Agents use it to put an RFC or PRD beside the conversation.
+Read Markdown as typeset pages in a Rex pane and edit the same document
+in Neovim. The preview follows changes on disk. Try `orri demo` to see
+[a sonar example](examples/echoes.md) with two diagrams and an equation.
+
+## Typeset pages and PDF
+
+Install Typst 0.15 or newer and Poppler (`pdfinfo` and `pdftoppm`) for the
+page view. On macOS, use `brew install typst poppler`. Orri uses the Kitty
+graphics protocol in Rex. Other terminals, missing tools and
+`ORRI_VIEW=edit` use the Neovim editor directly. `--line N` goes to that
+line in the editor.
+
+| In a typeset view | Action |
+| --- | --- |
+| Mouse wheel, `j`, `k`, Space | Scroll or advance a screen |
+| `gg`, `G` | Beginning or end |
+| `e`, `i` | Open the source in normal or insert mode |
+| Esc in the editor | Save and return to the page unless a file conflict needs attention |
+| Tab, Shift-Tab or click a tab | Switch documents |
+| `p` | Export a PDF beside the Markdown |
+| `r` | Refresh, including changed images |
+| `q` | Close |
+
+Export from any terminal with `orri pdf notes.md` or
+`orri pdf notes.md out.pdf`. Orri preserves existing PDFs. For text selection
+use the exported PDF or the editor. The preview consists of page images.
+
+- Typst loads pinned cmarker and MiTeX packages on first use and caches them.
+  The Markdown and diagrams stay local. The template uses New Computer Modern.
+- Use `$...$` for inline math and `$$...$$` for display math. MiTeX supports
+  a subset of LaTeX math. Raw Typst in Markdown comments is disabled.
+- Use fenced `mermaid` blocks for flowcharts, sequences, class diagrams and
+  other diagrams supported by `mermaid-svg`. Layout can differ from Mermaid
+  in a browser. Unrecognized diagrams stay readable as source.
+- Relative PNG, JPEG, SVG and WebP files inside the document directory are
+  included. External images show their alt text. Orri skips YAML front
+  matter and treats MDX as Markdown.
+- The private build directory contains only the input, template, assets and
+  build outputs. Poppler rasterizes visible pages and their neighbours.
+  If typesetting fails Orri returns to the editor with a diagnostic.
+  Editing remains available for files over the 2 MiB preview limit.
+
+```mermaid
+flowchart LR
+  A[Markdown] --> B[Typst]
+  B --> C[PDF]
+  C --> D[Rex pane]
+```
 
 ## Standalone
 
@@ -39,7 +83,7 @@ another Neovim binary.
 | `gw` | Wrap long lines or scroll sideways |
 | `g?` | Show the keys |
 
-## What is rendered
+## What the editor renders
 
 - Headings lose their `#` and get a color per level. Levels 1 and 2 get a band.
 - Pipe tables are boxed and padded to equal column widths, following the
@@ -95,6 +139,9 @@ nothing else. The directory is private to your user.
 
 Run `make check-orri` from the repository root for formatting, Clippy,
 tests and unused-dependency checks. Run `cargo deny check` inside `orri/`
-for the dependency policy. The renderer test drives `src/orri.lua` in a
+for the dependency policy. In `orri/`, run
+`cargo test --locked -- --include-ignored` with the page tools installed to
+exercise PDF compilation, Kitty placement, editing, reload and pane reuse.
+The editor test drives `src/orri.lua` in a
 headless Neovim and reports `SKIPPED` when Neovim 0.10 or newer is not on
 `PATH`. Set `ORRI_REQUIRE_NVIM=1` to make that a failure, as CI does.

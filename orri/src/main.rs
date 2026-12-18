@@ -2,9 +2,11 @@
 //! away from editing. `orri open` puts it in a Rex pane beside the caller.
 mod doc;
 mod nvim;
+mod paper;
 mod rex;
 
 use std::io::IsTerminal;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -17,6 +19,7 @@ Read and edit Markdown in Neovim.
 Usage:
   orri FILE [--line N]        Read and edit FILE in this terminal
   orri open FILE [--line N]   Show FILE in a Rex pane beside this one
+  orri pdf FILE [OUT.pdf]     Export typeset pages, default FILE.pdf
   orri demo                   Open the bundled sample
   orri --help | --version
 
@@ -24,14 +27,19 @@ Usage:
 where it was and reuses the same pane for later documents. Pass --block ID
 to anchor another pane. The view follows changes on disk.
 
-Set ORRI_CONFIG=user to edit with your own Neovim configuration instead of
-the bundled look. Press g? inside Orri for the keys.";
+Inside Rex, install Typst 0.15+ and Poppler for typeset pages, Mermaid
+diagrams and math. Press e to edit, Esc to save and read, p to save a PDF
+or q to close. --line N opens the editor at that line.
+
+Set ORRI_VIEW=edit for the original editor or ORRI_CONFIG=user for your
+own Neovim configuration. Press g? for the keys.";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Cmd {
     Help,
     Version,
     Demo,
+    Pdf(String, Option<PathBuf>),
     Here(Target),
     Open(Target),
     Pane(Target),
@@ -72,6 +80,11 @@ fn parse(args: &[String]) -> Result<Cmd> {
         "-h" | "--help" | "help" => Cmd::Help,
         "-V" | "--version" => Cmd::Version,
         "demo" => Cmd::Demo,
+        "pdf" => match rest {
+            [file] => Cmd::Pdf(file.clone(), None),
+            [file, dest] => Cmd::Pdf(file.clone(), Some(dest.into())),
+            _ => bail!("Usage: orri pdf FILE [OUT.pdf]"),
+        },
         "open" => Cmd::Open(target(rest)?),
         "pane" => Cmd::Pane(target(rest)?),
         _ => Cmd::Here(target(args)?),
@@ -104,6 +117,10 @@ fn run(args: &[String]) -> Result<()> {
     match parse(args)? {
         Cmd::Help => println!("{HELP}"),
         Cmd::Version => println!("orri {}", env!("CARGO_PKG_VERSION")),
+        Cmd::Pdf(file, dest) => {
+            let path = paper::export(&Doc::new(&file, None)?, dest)?;
+            println!("{}", path.display());
+        }
         Cmd::Demo => here(&nvim::demo()?)?,
         Cmd::Here(target) => here(&Doc::new(&target.file, target.line)?)?,
         Cmd::Open(target) => in_pane(target.block, &Doc::new(&target.file, target.line)?)?,

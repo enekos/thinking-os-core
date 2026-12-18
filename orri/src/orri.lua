@@ -15,6 +15,20 @@ local own_config = vim.g.orri_user_config == 1
 local MAX_LINES = 20000
 local MAX_TABLE_ROWS = 400
 local state = {}
+local paper
+if not own_config and vim.env.ORRI_PAPER_LUA and vim.env.ORRI_READER and vim.base64
+  and vim.env.ORRI_VIEW ~= 'edit' and fn.executable('typst') == 1
+  and fn.executable('pdfinfo') == 1 and fn.executable('pdftoppm') == 1 then
+  paper = dofile(vim.env.ORRI_PAPER_LUA)
+end
+
+local function source()
+  return paper and paper.source() or api.nvim_get_current_buf()
+end
+
+local function read_page()
+  if paper and not vim.bo.modified then paper.read() end
+end
 
 local function st(buf)
   local s = state[buf]
@@ -464,6 +478,7 @@ end
 
 --- Show `path` in this Neovim. Called by `orri open` over the server socket.
 function M.open(path, line)
+  if paper then paper.edit() end
   if api.nvim_get_mode().mode:sub(1, 1) ~= 'n' then
     vim.cmd('stopinsert')
     api.nvim_feedkeys(api.nvim_replace_termcodes('<C-\\><C-n>', true, false, true), 'n', false)
@@ -475,6 +490,8 @@ function M.open(path, line)
   if line and line > 0 then
     pcall(api.nvim_win_set_cursor, 0, { math.min(line, api.nvim_buf_line_count(0)), 0 })
     vim.cmd('normal! zt')
+  else
+    read_page()
   end
   vim.cmd('redraw')
   return 'ok'
@@ -578,23 +595,25 @@ end
 --- Step to the next (1) or previous (-1) open document, wrapping around.
 function M.cycle(step)
   local all = docs()
-  local index = position(api.nvim_get_current_buf())
+  local index = position(source())
   if not index or #all < 2 then
     return
   end
-  api.nvim_set_current_buf(all[(index - 1 + step) % #all + 1])
+  M.pick(all[(index - 1 + step) % #all + 1])
 end
 
 --- Jump to a document from its tab. Also the tab bar's click handler.
 function M.pick(buf)
-  if api.nvim_buf_is_valid(buf) then
+  if api.nvim_buf_is_valid(buf) and buf ~= source() then
+    if paper then paper.edit() end
     api.nvim_set_current_buf(buf)
+    read_page()
   end
 end
 
 --- The tab bar: one clickable tab per open document.
 function M.tabs()
-  local current, parts = api.nvim_get_current_buf(), {}
+  local current, parts = source(), {}
   for _, buf in ipairs(docs()) do
     local name = fn.fnamemodify(api.nvim_buf_get_name(buf), ':t:r'):gsub('%%', '%%%%')
     local mark = vim.bo[buf].modified and ' ●' or ''
@@ -646,6 +665,16 @@ local KEYS = {
 
 function M.help()
   local lines = { ' Orri', '' }
+  if paper then
+    vim.list_extend(lines, {
+      '  e          edit the Markdown in Neovim',
+      '  Esc        save and return to the typeset view',
+      '  j k Space  scroll down, up or one screen',
+      '  p          save PDF beside the Markdown',
+      '  r          refresh the typeset view',
+      '',
+    })
+  end
   for _, key in ipairs(KEYS) do
     local pad = string.rep(' ', 10 - fn.strdisplaywidth(key[1]))
     lines[#lines + 1] = '  ' .. key[1] .. pad .. ' ' .. key[2]
@@ -674,6 +703,8 @@ function M.help()
 end
 
 function M.status()
+  local status = paper and paper.status()
+  if status then return status end
   local buf = api.nvim_get_current_buf()
   local s = st(buf)
   local name, dir = fn.expand('%:t'), fn.pathshorten(fn.expand('%:~:h'))
@@ -683,9 +714,12 @@ function M.status()
   local left = ' %#OrriStatusName#' .. name:gsub('%%', '%%%%') .. '%*'
   if s.conflict then
     left = left .. '  %#OrriStatusWarn#changed on disk · :e! load · :w! keep%*'
+  elseif vim.b[buf].orri_warning then
+    return left .. '  %#OrriStatusWarn#' .. vim.b[buf].orri_warning:gsub('%%', '%%%%') .. '%*'
   elseif vim.bo[buf].modified then
     left = left .. '  %#OrriStatusWarn#● unsaved%*'
   end
+  if paper then return left .. '%=Esc save & read · Ctrl-s save · q close ' end
   local minutes = math.max(1, math.floor(s.words / 220 + 0.5))
   local right = string.format('%d words · %d min', s.words, minutes)
   if s.source then
@@ -796,6 +830,17 @@ local function keys(buf)
   local function map(mode, lhs, rhs, desc)
     vim.keymap.set(mode, lhs, rhs, { buffer = buf, silent = true, nowait = true, desc = desc })
   end
+  if paper then
+    local function preview()
+      vim.cmd('silent! checktime ' .. buf)
+      if not st(buf).conflict then paper.read() end
+    end
+    map('n', '<Esc>', preview, 'Save and return to the typeset view')
+    map('i', '<Esc>', function()
+      vim.cmd.stopinsert()
+      vim.schedule(function() if api.nvim_get_current_buf() == buf then preview() end end)
+    end, 'Save and return to the typeset view')
+  end
   map('n', 'q', '<Cmd>confirm qall<CR>', 'Close the pane')
   map('n', '<CR>', M.enter, 'Follow a link or tick a checkbox')
   for _, lhs in ipairs({ '<Tab>', '<Right>' }) do
@@ -845,6 +890,10 @@ local function live_reload()
       if ev.event ~= 'FileChangedShellPost' then
         st(ev.buf).conflict = false
       end
+      if paper and ev.event == 'FileChangedShellPost' then
+        -- A hidden document is reloaded in a temporary window.
+        vim.schedule(function() paper.changed(ev.buf) end)
+      end
       if not own_config then
         M.render(ev.buf)
       end
@@ -858,7 +907,7 @@ local function live_reload()
   local timer = uv.new_timer()
   timer:start(1000, 1000, vim.schedule_wrap(function()
     if fn.getcmdwintype() == '' and api.nvim_get_mode().mode:sub(1, 1) ~= 'c' then
-      vim.cmd('silent! checktime')
+      vim.cmd('silent! checktime ' .. source())
     end
   end))
   api.nvim_create_autocmd('VimLeavePre', {
@@ -891,6 +940,12 @@ local function setup()
     vim.notify('Orri needs Neovim 0.10 or newer for the rendered view', vim.log.levels.WARN)
     return
   end
+  vim.filetype.add({
+    pattern = {
+      ['.*%.[mM][dD][xX]?'] = 'markdown',
+      ['.*%.[mM][aA][rR][kK][dD][oO][wW][nN]'] = 'markdown',
+    },
+  })
   vim.o.termguicolors = true
   vim.o.laststatus = 2
   vim.o.showmode = true
@@ -911,6 +966,9 @@ local function setup()
   vim.opt.shortmess:append('I')
   palette()
   autosave()
+  if paper and not vim.env.ORRI_START_EDIT then
+    api.nvim_create_autocmd('VimEnter', { group = group, once = true, callback = vim.schedule_wrap(read_page) })
+  end
   api.nvim_create_autocmd({ 'ColorScheme', 'OptionSet' }, {
     group = group,
     callback = function(ev)
