@@ -97,6 +97,12 @@ the user's approval environment.
 
 ## 5. Record evidence only when it is exact
 
+If a task and published graph exist, `sare brief TASK --budget 4000` shows
+rejections, guidance and touched paths. To cite earlier evidence, use
+`sare verify FULL_SHA --repo gh:owner/repo`. Check the returned full commit,
+passing command, failures and publication freshness. Treat absent evidence as
+unknown. Keep checks required for the current change in the report.
+
 If the wiki ontology defines the `test` node type, a real task slug was supplied,
 and the target worktree is clean at a full commit SHA, create one `tests/` page
 per executed command by copying `tests/_example.md`. Use that exact SHA, command,

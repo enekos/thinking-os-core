@@ -154,6 +154,20 @@ exemplar per concept per quarter is plenty. Nominate only when all are true:
 When unsure, do not nominate. A missing exemplar costs nothing; a mediocre one
 teaches every later agent the wrong shape.
 
+## Read published evidence
+
+Use `sare brief TASK` for one task. Its coverage flags summarize the whole
+neighborhood, even if the first page omits records. Follow `next_cursor` for
+missing details. The graph may contain several commits per task.
+
+Use `sare verify FULL_SHA --repo gh:owner/repo` before citing a passing
+execution. An abbreviated SHA is resolved only among published commits.
+Compare the returned ID with the actual worktree revision. Check the test
+command and other executions. No passing evidence means the published graph
+cannot substantiate a pass. A pending publication calls for a freshness caveat.
+Use `sare verify TASK --relation EXEMPLIFIES --target CONCEPT` for an earned
+example. These reads cannot approve an external action.
+
 ## Build and query
 
 ```bash
