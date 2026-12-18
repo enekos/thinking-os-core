@@ -255,17 +255,55 @@ pub struct Snapshot {
     pub held: Vec<Row>,
 }
 
+pub(crate) fn search_snapshot(
+    db: &Connection,
+    kinds: &[&str],
+    relations: &[&str],
+) -> Result<Snapshot> {
+    let select = |sql: &str, column: &str, values: &[&str], order: &str| {
+        let filter = if values.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {column} IN (SELECT value FROM json_each(?1))")
+        };
+        let mut stmt = db.prepare(&format!("{sql}{filter} ORDER BY {order}"))?;
+        if !values.is_empty() {
+            stmt.raw_bind_parameter(1, serde_json::to_string(values)?)?;
+        }
+        collect_rows(&mut stmt)
+    };
+    Ok(Snapshot {
+        revision: revision(db)?,
+        nodes: select("SELECT * FROM nodes", "type", kinds, "type,id")?,
+        edges: select(
+            "SELECT src,rel,dst,since,prov,printf('%.2f',conf) AS conf,evidence FROM edges",
+            "rel",
+            relations,
+            "rel,src,dst",
+        )?,
+        rejected: Vec::new(),
+        held: Vec::new(),
+    })
+}
+
 fn rows(db: &Connection, sql: &str) -> Result<Vec<Row>> {
     let mut stmt = db.prepare(sql)?;
+    collect_rows(&mut stmt)
+}
+
+fn collect_rows(stmt: &mut rusqlite::Statement<'_>) -> Result<Vec<Row>> {
     let cols: Vec<_> = stmt.column_names().map(str::to_owned).collect();
-    Ok(stmt
-        .query_map([], |r| {
+    let mut cursor = stmt.raw_query();
+    let mut rows = Vec::new();
+    while let Some(row) = cursor.next()? {
+        rows.push(
             cols.iter()
                 .enumerate()
-                .map(|(i, k)| Ok((k.clone(), r.get(i)?)))
-                .collect()
-        })?
-        .collect::<rusqlite::Result<_>>()?)
+                .map(|(i, k)| Ok((k.clone(), row.get(i)?)))
+                .collect::<rusqlite::Result<_>>()?,
+        );
+    }
+    Ok(rows)
 }
 
 pub(crate) fn revision(db: &Connection) -> Result<String> {

@@ -646,6 +646,7 @@ impl Graph {
         let mut depth_of: HashMap<String, usize> = HashMap::from([(start.to_string(), 0)]);
         let mut frontier = vec![start.to_string()];
         let mut lines: BTreeSet<(usize, String, String, String)> = BTreeSet::new();
+        let mut visited = BTreeSet::new();
 
         for d in 0..depth {
             let mut next = Vec::new();
@@ -659,6 +660,9 @@ impl Graph {
                     .chain(self.inb.get(nid).cloned().unwrap_or_default())
                     .collect();
                 for i in touching {
+                    if !visited.insert(i) {
+                        continue;
+                    }
                     let e = &self.edges[i];
                     let other = if g(e, "src") == nid { g(e, "dst") } else { g(e, "src") };
                     lines.insert((
