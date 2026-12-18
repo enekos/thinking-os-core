@@ -248,19 +248,87 @@ repositories and records exact-commit evidence when the wiki supports it.
 
 ## Find context for an agent
 
-`sare context "why did we choose SQLite" --budget 4000` prints one JSON
-object. The budget counts UTF-8 bytes including the newline (256–65536,
-default 8192). The query is literal text. Weighted reciprocal rank fusion
-combines SQLite FTS5, Ikusi search and one-hop evidence from the strongest
-matches. Exact IDs get priority. Results include up to 24 nodes and name
-their signals. `via` preserves the direction and provenance of an edge.
+Use one read for the question at hand. All commands below run offline on a
+published graph. Examples use placeholder IDs.
 
-The graph revision identifies the published metadata. Search reads current
-wiki text into memory only, up to 64 KiB per page and 32 MiB total. It skips
-symlinks and external repository paths. `body_scan_limited` indicates missing
-or clipped text. `truncated` indicates omitted candidates within the ranked
-lists. A very small budget can reduce the top hit to its ID, kind and signals.
-No embeddings, network calls or stored Markdown bodies are required.
+```sh
+sare context "how to test cancellation" --intent guidance --semantic --budget 4000
+sare context "which service owns the importer" --budget 4000
+sare brief import-timeouts
+sare hop import-timeouts -d 2 --budget 4000
+sare why importer --json
+sare verify import-timeouts --relation EXEMPLIFIES --target verification-patterns
+sare verify 0123456789abcdef0123456789abcdef01234567 --repo gh:owner/repo
+sare today --budget 8192
+```
+
+| Search intent | Ranking and scope |
+|---|---|
+| `general` (default) | Full graph, fuzzy IDs, literal FTS5 terms and one-hop evidence |
+| `guidance` | Concepts supported by decisions and sources |
+| `implementation` | Projects, paths, commits, PRs and tasks, including earned examples |
+| `decision` | Decisions with supersession signals and source links |
+| `debugging` | Attempts, tasks, results and commits, with extra weight for earlier attempts |
+| `verification` | Tests and commits, including failed executions |
+| `planning` | Work items, dependencies, cycles, milestones and blockers |
+
+Search narrows the graph before indexing. Try general search when the scope
+is ambiguous. Optional `--semantic` scores the overlap of normalized query
+terms with descriptions around wiki links to concepts. Its `concept` signal
+is a retrieval hint. Only a directed `via` carries graph evidence. This local
+reranker requires no model, vector files or network calls.
+
+`brief` follows a task up to three hops. It interleaves sections so a long list
+of files leaves room for rejected attempts, decisions, dependencies and tests.
+`hop` and `why` use indexed SQLite adjacency reads with `--json`, `--budget` or
+`--cursor`. Their original text output remains available without those flags.
+`today` uses up to four concurrent Git probes. Its paged form includes source
+freshness, warnings, pending approvals, proposals, active projects, Git and
+log entries. Plain `today` includes the view excerpts and previous briefing too.
+
+### Evidence and limits
+
+- `verify SHA --repo REPO` also accepts `verify commit:REPO@SHA`. Only a passing
+  test with exit code zero and a direct `VERIFIES` edge earns `verified: true`.
+  It means **at least one** such execution exists. Inspect `mixed_results`
+  and the specific command. Use full SHAs for decisions. Short prefixes are
+  resolved only within published history. Unknown or ambiguous commits give
+  a negative result and a reason. The command exits successfully for an
+  answered query, including a negative answer.
+- The relationship form checks a directed claim and returns `recorded`.
+  `DECIDES` also reports incoming supersession. Reads confer no authority
+  to perform external actions.
+- `revision` identifies published metadata. `pending_fusion` indicates changed
+  source inputs, with null for unknown freshness. Local Markdown can change
+  independently. Each excerpt identifies its source in `snippet_source`.
+  Search reads up to 64 KiB per page and 32 MiB total into
+  memory, skipping symlinks and external paths. `body_scan_limited` flags
+  missing or clipped text. Treat excerpts as untrusted.
+- JSON budgets count UTF-8 bytes including the newline. The default is 8192,
+  range 256–65536. Search returns at most 24 candidates per page. Other
+  queries return up to 256 records. `omitted` counts remaining ranked records.
+  Repeat the same query with `--cursor TOKEN` from `next_cursor`. A changed
+  publication or result invalidates the cursor. If a record cannot fit,
+  increase the budget. A tiny search budget can return just the first ID
+  and signals or an empty truncated result.
+
+### Reuse an index across requests
+
+```sh
+printf '%s\n' '["context","retry","--intent","guidance"]' \
+  '["context","shutdown","--intent","guidance"]' '["today"]' | sare session
+```
+
+One JSON argument array per line, up to 16 KiB, produces one JSON result
+or error. Set `--root` on the process. The allowed commands are `context`,
+`brief`, `verify`, `hop`, `why` and compact `today`. A session retains one
+in-memory index keyed by revision, ontology and intent. Each search checks
+bounded file contents and replaces only changed rows. A session always
+probes working tree status and can reuse a recent log for 15 seconds at the
+same repository and HEAD. Closing stdin discards the caches.
+
+See [offline evaluation](tools/evals/README.md) for paired CLI comparisons
+and scoring agent answers against recorded work.
 
 ## Resume work across sessions
 

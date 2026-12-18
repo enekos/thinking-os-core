@@ -88,7 +88,14 @@ pub fn weight_of(kind: &str) -> i32 {
 
 impl Store {
     pub fn load(paths: &Paths, ont: &Ontology) -> kg::store::Result<Store> {
-        let snapshot = kg::store::snapshot(paths)?;
+        Self::from_snapshot(paths, ont, kg::store::snapshot(paths)?)
+    }
+
+    pub(crate) fn from_snapshot(
+        paths: &Paths,
+        ont: &Ontology,
+        snapshot: kg::store::Snapshot,
+    ) -> kg::store::Result<Store> {
         let stamp = snapshot.revision;
         let mut nodes: Vec<NodeRec> = Vec::new();
         let mut by_id: HashMap<String, usize> = HashMap::new();

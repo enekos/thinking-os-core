@@ -83,6 +83,16 @@ pub(crate) fn fusion_inputs(db: &Connection, ont: &Ontology, services: &[Node]) 
     ))
 }
 
+pub(crate) fn pending(db: &Connection, paths: &Paths, ont: &Ontology) -> Result<Option<bool>> {
+    if !db.table_exists(None, "build_versions")? {
+        return Ok(None);
+    }
+    let inputs = fusion_inputs(db, ont, &super::claims::Claims::load(paths)?.services)?;
+    Ok(Some(
+        output(db, "fusion", &inputs)?.as_ref() != Some(&store::revision(db)?),
+    ))
+}
+
 pub(crate) fn status(paths: &Paths) -> Result<serde_json::Value> {
     let mut db = store::reader(&paths.root)?;
     let tx = db.transaction()?;
@@ -90,7 +100,7 @@ pub(crate) fn status(paths: &Paths) -> Result<serde_json::Value> {
         return Ok(serde_json::Value::Null);
     }
     let ont = Ontology::load(&paths.ontology())?;
-    let inputs = fusion_inputs(&tx, &ont, &super::claims::Claims::load(paths)?.services)?;
+    let pending_fusion = pending(&tx, paths, &ont)?;
     let revision = store::revision(&tx)?;
     let mut stale = Vec::new();
     for name in ["work", "projects", "health"] {
@@ -107,7 +117,7 @@ pub(crate) fn status(paths: &Paths) -> Result<serde_json::Value> {
     }
     Ok(
         serde_json::json!({"stale_views":stale,"revision":revision,"sources":versions(&tx)?,
-        "pending_fusion": output(&tx,"fusion",&inputs)?.as_ref()!=Some(&revision)}),
+        "pending_fusion": pending_fusion}),
     )
 }
 

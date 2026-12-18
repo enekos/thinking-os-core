@@ -2,10 +2,11 @@
 use crate::kg::{self, Paths};
 use crate::watch::store::inbox;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const MAX_BYTES: u64 = 32 * 1024;
 const MAX_PROJECTS: usize = 100;
@@ -36,10 +37,53 @@ fn markdown_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+// Keep work bounded, and collect in input order even if probes finish out of order.
+fn parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    std::thread::scope(|scope| {
+        let f = &f;
+        let workers = items
+            .chunks(items.len().div_ceil(4).max(1))
+            .map(|batch| scope.spawn(move || batch.iter().map(f).collect::<Vec<_>>()))
+            .collect::<Vec<_>>();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().expect("Git probe panicked"))
+            .collect()
+    })
+}
+
+fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    kg::run_capture(
+        std::process::Command::new("git")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .args(args)
+            .current_dir(dir),
+        Duration::from_secs(10),
+    )
+    .ok()
+}
+
+fn resolve(dir: &Path) -> Option<(String, String)> {
+    if let Some(result) = git(dir, &["rev-parse", "--show-toplevel", "--verify", "HEAD"])
+        && let Some((root, sha)) = result.trim_end().rsplit_once('\n')
+    {
+        return Some((root.to_owned(), sha.to_owned()));
+    }
+    // Unborn branches still have a worktree and a status.
+    git(dir, &["rev-parse", "--show-toplevel"]).map(|s| (s.trim_end().to_owned(), String::new()))
+}
+
+#[derive(Default)]
+pub(super) struct History(BTreeMap<String, (String, Instant, String)>);
+
 pub fn collect(paths: &Paths) -> Value {
+    collect_with(paths, &mut History::default())
+}
+
+pub(super) fn collect_with(paths: &Paths, history: &mut History) -> Value {
     let mut warnings = Vec::new();
     let mut projects = Vec::new();
-    let mut repos = BTreeSet::new();
+    let mut pending = Vec::new();
     for file in markdown_files(&paths.root.join("projects")) {
         if fs::metadata(&file).is_ok_and(|m| m.len() > MAX_BYTES) {
             warnings.push(format!(
@@ -67,28 +111,55 @@ pub fn collect(paths: &Paths) -> Value {
             } else {
                 paths.root.join(expanded)
             };
-            if let Some(top) = kg::run(&["git", "rev-parse", "--show-toplevel"], Some(&repo), 10) {
-                let top = top.trim();
-                if !top.is_empty() && Some(top) != std::env::var("HOME").ok().as_deref() {
-                    repos.insert(top.to_string());
-                }
-            } else {
-                warnings.push(format!(
-                    "cannot resolve repository for {}",
-                    paths.rel(&file)
-                ));
-            }
+            pending.push((repo, paths.rel(&file), warnings.len()));
         }
         projects.push(json!({"page": paths.rel(&file), "title": fm.text("title"),
             "summary": fm.text("summary"), "updated": fm.text("updated"), "path": raw}));
     }
-    let git: Vec<_> = repos.into_iter().map(|repo| {
-        let dir = Path::new(&repo);
-        let status = kg::run(&["git", "status", "--short", "--untracked-files=no"], Some(dir), 10);
-        let recent = kg::run(&["git", "log", "--oneline", "-5", "--since=7 days ago"], Some(dir), 10);
-        json!({"repo": repo, "status": status.map(|s| s.lines().take(15).collect::<Vec<_>>().join("\n")),
-            "recent": recent, "note": "status limited to 15 lines; untracked files excluded"})
-    }).collect();
+    let mut repos = BTreeMap::new();
+    let mut dirs: Vec<_> = pending.iter().map(|(dir, ..)| dir).collect();
+    dirs.sort();
+    dirs.dedup();
+    let results = parallel(&dirs, |dir| resolve(dir));
+    let roots: BTreeMap<_, _> = dirs.into_iter().zip(results).collect();
+    let home = std::env::var("HOME").ok();
+    for (dir, page, index) in pending.iter().rev() {
+        if let Some(Some((root, head))) = roots.get(dir) {
+            if !root.is_empty() && Some(root) != home.as_ref() {
+                repos.insert(root.clone(), head.clone());
+            }
+        } else {
+            warnings.insert(*index, format!("cannot resolve repository for {page}"));
+        }
+    }
+    let repos: Vec<_> = repos.into_iter().collect();
+    let results = parallel(&repos, |(repo, head)| {
+        let dir = Path::new(repo);
+        let status = git(dir, &["status", "--short", "--untracked-files=no"]);
+        let recent = history
+            .0
+            .get(repo)
+            .filter(|(sha, time, _)| sha == head && time.elapsed() < Duration::from_secs(15))
+            .cloned()
+            .or_else(|| {
+                if head.is_empty() {
+                    return None;
+                }
+                let log = git(dir, &["log", "--oneline", "-5", "--since=7 days ago", head])?;
+                Some((head.clone(), Instant::now(), log))
+            });
+        let value = json!({"repo":repo,"status":status.map(|s|s.lines().take(15).collect::<Vec<_>>().join("\n")),
+            "recent":recent.as_ref().map(|(_,_,s)|s), "note":"status limited to 15 lines; untracked files excluded"});
+        (value, recent)
+    });
+    history.0.clear();
+    let mut git = Vec::new();
+    for ((repo, _), (value, recent)) in repos.into_iter().zip(results) {
+        if let Some(entry) = recent {
+            history.0.insert(repo, entry);
+        }
+        git.push(value);
+    }
     let mut items = inbox::list(&paths.root, inbox::Window::Briefing).unwrap_or_else(|e| {
         warnings.push(format!("cannot read proposals: {e}"));
         Vec::new()

@@ -12,13 +12,18 @@ sare — the thinking-os graph pipeline
   sare edge add|remove PAGE REL|FIELD TARGET
   sare fuse [--strict]
   sare serve
-  sare context QUERY [--budget BYTES]   ranked local JSON with evidence (default 8192)
+  sare context QUERY [--intent MODE] [--semantic] [--budget BYTES] [--cursor TOKEN]
+       general, guidance, implementation, decision, debugging, verification, planning
+  sare brief TASK                 task evidence, rejected approaches and dependencies
+  sare verify commit:REPO@SHA     check recorded tests (or verify SHA --repo REPO)
+  sare verify SOURCE --relation REL --target ID    check a directed claim
+  sare session                    offline JSON lines of read-only argument arrays
   sare run start PLAN.json | list | inspect ID | resume ID
   sare run request ID TASK        queue an exact action for human review
   sare run claim ID TASK | complete ID TASK ATTEMPT | fail ID TASK ATTEMPT
-  sare today [--refresh]          bounded JSON briefing inputs (offline by default)
-  sare hop <node> [-d N]
-  sare why <node>
+  sare today [--refresh|--budget BYTES]          bounded JSON briefing inputs (offline by default)
+  sare hop <node> [-d N] [--json] [--budget BYTES] [--cursor TOKEN]
+  sare why <node> [--json] [--budget BYTES] [--cursor TOKEN]
   sare retype [page] [--apply]
   sare viz --out FILE [--dot] [--iterations N]
   sare --version
@@ -177,19 +182,32 @@ fn run() -> os::kg::store::Result<()> {
     };
 
     let paths = Paths::resolve(value("--root").as_deref());
-    if command == "run" {
-        let mut run_args = Vec::new();
-        let mut tokens = args.iter().skip(1);
-        while let Some(token) = tokens.next() {
-            if token == "--root" {
-                tokens.next().ok_or("missing --root path")?;
-            } else {
-                run_args.push(token.clone());
-            }
+    let mut clean = Vec::new();
+    let mut tokens = args.iter();
+    while let Some(token) = tokens.next() {
+        if token == "--root" {
+            tokens.next().ok_or("missing --root path")?;
+        } else {
+            clean.push(token.clone());
         }
+    }
+    let paged = flag("--budget") || flag("--cursor") || flag("--json");
+    if command == "session" {
+        if clean.len() != 1 {
+            return Err("session accepts only --root".into());
+        }
+        return os::sare::agent::session(&paths);
+    }
+    if matches!(command.as_str(), "brief" | "verify" | "context")
+        || (paged && matches!(command.as_str(), "hop" | "why" | "today"))
+    {
+        println!("{}", os::sare::agent::run(&paths, &clean)?);
+        return Ok(());
+    }
+    if command == "run" {
         println!(
             "{}",
-            os::watch::store::runs::command(&paths.root, &run_args)?
+            os::watch::store::runs::command(&paths.root, &clean[1..])?
         );
         return Ok(());
     }
@@ -225,23 +243,6 @@ fn run() -> os::kg::store::Result<()> {
     };
 
     let code = match command.as_str() {
-        "context" => {
-            let [query] = positional.as_slice() else {
-                return Err("sare context requires one quoted query".into());
-            };
-            let budget = if flag("--budget") {
-                value("--budget")
-                    .ok_or("missing --budget bytes")?
-                    .parse::<usize>()?
-            } else {
-                8192
-            };
-            println!(
-                "{}",
-                os::sare::context::search(&paths, &ont, query, budget)?
-            );
-            0
-        }
         "migrate" => {
             os::kg::claims::migrate(&paths)?;
             0

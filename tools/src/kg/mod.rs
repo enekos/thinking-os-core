@@ -11,10 +11,9 @@ pub use page::{Front, frontmatter, slug, wiki_pages};
 pub use store::{dump_raw, load_raw};
 
 use serde::{Deserialize, Serialize};
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -137,7 +136,14 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+#[cfg(unix)]
+mod capture;
+#[cfg(unix)]
+pub use capture::run_capture;
+
+#[cfg(not(unix))]
 pub fn run_capture(cmd: &mut Command, timeout: Duration) -> Result<String, String> {
+    use std::{io::Read, process::Stdio, time::Instant};
     let mut child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -170,7 +176,13 @@ pub fn run_capture(cmd: &mut Command, timeout: Duration) -> Result<String, Strin
                 if status.success() {
                     return Ok(out);
                 }
-                return Err(err.lines().take(3).collect::<Vec<_>>().join(" ").trim().to_string());
+                return Err(err
+                    .lines()
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .trim()
+                    .to_string());
             }
             Ok(None) => {
                 if started.elapsed() > timeout {

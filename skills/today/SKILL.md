@@ -28,6 +28,10 @@ has an `id`, UTC `date` and `text`. For a full day use
 `zaindu proposals --date YYYY-MM-DD`. Leave completion to the owner.
 Missing files and truncation are explicit. It does not write briefing pages.
 
+For quick triage, `sare today --budget 8000` returns a compact first page.
+Follow `next_cursor` with `--cursor TOKEN` when needed. This mode omits view
+bodies and the previous briefing. Use the full collector for the daily brief.
+
 Do not repeat the collector's git probes or query GitHub/Linear for facts its
 views already contain. Only expand an excerpt when a ranking decision needs it.
 
