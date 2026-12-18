@@ -12,6 +12,7 @@ use std::time::Duration;
 
 pub mod inbox;
 mod legacy;
+pub mod runs;
 
 pub const DATABASE: &str = "graph/events.sqlite3";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

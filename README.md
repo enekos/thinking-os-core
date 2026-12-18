@@ -261,3 +261,44 @@ symlinks and external repository paths. `body_scan_limited` indicates missing
 or clipped text. `truncated` indicates omitted candidates within the ranked
 lists. A very small budget can reduce the top hit to its ID, kind and signals.
 No embeddings, network calls or stored Markdown bodies are required.
+
+## Resume work across sessions
+
+Save a plan in local scratch. Paths in a plan are relative to the wiki.
+The coordinator launches workers. Sare records their checkpoints in
+`graph/events.sqlite3` and never runs a shell or a model.
+
+```json
+{"tasks":[
+  {"id":"api","inputs":["projects/app.md"],"artifact":"output/api.md"},
+  {"id":"ui","artifact":"output/ui.md"},
+  {"id":"verify","role":"verify","needs":["api","ui"],"artifact":"output/checks.md"}
+]}
+```
+
+```sh
+sare run start output/plan.json
+sare run list
+sare run claim 1 api
+# Worker writes output/api.md. Record the attempt number returned by claim.
+sare run complete 1 api 1
+sare run claim 1 ui
+sare run fail 1 ui 1
+sare run inspect 1
+sare run resume 1
+```
+
+Dispatch from `ready` after a successful claim. A verifier records a passing
+check with `complete` or a rejection with `fail`. The coordinator owns the
+decision and must read the evidence. Roles are worker (default), verify
+and merge. A plan allows 64 tasks, three concurrent claims, one writer per
+artifact and three attempts per task. Use distinct outputs across runs.
+Input and artifact files must be regular files inside the wiki, up to 16 MiB.
+Use a commit or digest file to represent an external input.
+
+Resume rechecks SHA-256 fingerprints of declared files and completed work.
+Changed or missing results invalidate dependent tasks. Failed tasks become
+eligible again within the attempt limit. A running claim survives a crash.
+Reconcile the worker before explicitly completing or failing its current
+attempt. An old attempt cannot complete a newer one. Keep secrets, transcripts
+and tool logs out of plans. Inspection and listing are read-only.

@@ -124,3 +124,8 @@ outcomes as they arrive.
 - **Honest about overload.** If Next up exceeds a day, say so and recommend deferrals.
 - **No new pages.** `/today` updates project pages and writes the briefing;
   concept/decision pages are `/ingest`'s job.
+
+For dispatches spanning sessions, check `sare run list` and inspect existing
+claims before launching another worker. Record the run ID beside the artifact
+in the briefing. Follow the fan skill's claim and completion protocol. A run
+never raises the daily dispatch cap.
