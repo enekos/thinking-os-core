@@ -50,3 +50,14 @@ concurrently. Then:
 
 **6 — Report.** The graph you ran, what each node returned, what the verifiers
 rejected, and the one thing you would change about the shape next time.
+
+## Resume a diamond
+
+For work crossing sessions, save the approved DAG as a local plan and use
+`sare run start output/plan.json`. Each task has an `id`, a unique wiki-relative
+`artifact`, optional `inputs` and predecessor IDs in `needs`. Use a separate
+`verify` role for checks. Claim each ready task with `sare run claim ID TASK`
+before launching it. Record `sare run complete ID TASK ATTEMPT` only after
+checking its artifact, or `sare run fail ID TASK ATTEMPT` on failure.
+Inspect and reconcile running claims before `sare run resume ID`. Reuse
+validated results. The ledger never starts an agent or authorizes a push.

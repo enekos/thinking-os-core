@@ -13,6 +13,8 @@ sare — the thinking-os graph pipeline
   sare fuse [--strict]
   sare serve
   sare context QUERY [--budget BYTES]   ranked local JSON with evidence (default 8192)
+  sare run start PLAN.json | list | inspect ID | resume ID
+  sare run claim ID TASK | complete ID TASK ATTEMPT | fail ID TASK ATTEMPT
   sare today [--refresh]          bounded JSON briefing inputs (offline by default)
   sare hop <node> [-d N]
   sare why <node>
@@ -174,6 +176,22 @@ fn run() -> os::kg::store::Result<()> {
     };
 
     let paths = Paths::resolve(value("--root").as_deref());
+    if command == "run" {
+        let mut run_args = Vec::new();
+        let mut tokens = args.iter().skip(1);
+        while let Some(token) = tokens.next() {
+            if token == "--root" {
+                tokens.next().ok_or("missing --root path")?;
+            } else {
+                run_args.push(token.clone());
+            }
+        }
+        println!(
+            "{}",
+            os::watch::store::runs::command(&paths.root, &run_args)?
+        );
+        return Ok(());
+    }
     if command == "today" {
         if flag("--refresh") {
             let result = std::env::current_exe()
