@@ -176,3 +176,36 @@ fn matching_stems_in_different_directories_do_not_merge_claims() {
             .is_empty()
     );
 }
+
+#[test]
+fn pr_snapshots_replace_lifecycle_and_clear_old_checks_together() {
+    let wiki = Wiki::new("pr-state");
+    let paths = &wiki.0;
+    let ont = Ontology::load(&paths.ontology()).unwrap();
+    let mut pr = Node::new("gh:demo/app#42", "pr");
+    pr.status = "open+red".into();
+    pr.summary = "ci".into();
+    pr.updated = "2026-01-01T10:00:00Z".into();
+    kg::dump_raw(paths, "github", &[pr.clone()], &[]).unwrap();
+    let mut watch = Node::new(&pr.id, "pr");
+    watch.status = "open".into();
+    watch.updated = "2026-01-01T09:00:00Z".into();
+    kg::dump_raw(paths, "watch", &[watch.clone()], &[]).unwrap();
+    assert_eq!(
+        fuse::fuse(paths, &ont).unwrap().nodes.get(&pr.id),
+        Some(&pr)
+    );
+    watch.updated = "2026-01-01T11:00:00Z".into();
+    kg::dump_raw(paths, "watch", &[watch.clone()], &[]).unwrap();
+    assert_eq!(
+        fuse::fuse(paths, &ont).unwrap().nodes.get(&pr.id),
+        Some(&watch)
+    );
+    watch.status = "merged".into();
+    watch.updated = "2026-01-01".into(); // old watcher checkpoint
+    kg::dump_raw(paths, "watch", &[watch.clone()], &[]).unwrap();
+    assert_eq!(
+        fuse::fuse(paths, &ont).unwrap().nodes.get(&pr.id),
+        Some(&watch)
+    );
+}

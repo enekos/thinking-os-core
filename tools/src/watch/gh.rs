@@ -329,15 +329,21 @@ pub fn parse_partial(payload: &Value, login: &str) -> Result<(Vec<Pr>, Vec<&'sta
                 mine,
                 author,
                 head,
-                base: node.get("baseRefName").and_then(Value::as_str).unwrap_or("").to_string(),
+                base: node
+                    .get("baseRefName")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 updated: node
                     .get("updatedAt")
                     .and_then(Value::as_str)
                     .unwrap_or("")
-                    .chars()
-                    .take(10)
-                    .collect(),
-                created: node.get("createdAt").and_then(Value::as_str).unwrap_or("").to_string(),
+                    .to_owned(),
+                created: node
+                    .get("createdAt")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 merged_at: node
                     .get("mergedAt")
                     .and_then(Value::as_str)

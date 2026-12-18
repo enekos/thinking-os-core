@@ -868,7 +868,7 @@ pub fn github(paths: &Paths, ont: &Ontology, known_repos: &[String]) -> kg::stor
                 let mut n = Node::new(&pid, "pr");
                 n.title = kg::clean(&head(p, "title"));
                 n.status = status;
-                n.updated = since.clone();
+                n.updated = head(p, "updatedAt");
                 n.url = head(p, "url");
                 n.summary = kg::clean(&failing.iter().take(3).cloned().collect::<Vec<_>>().join(", "));
                 nodes.push(n);
