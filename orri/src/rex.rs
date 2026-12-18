@@ -63,10 +63,16 @@ fn split(block: &str, doc: &Doc) -> Result<()> {
         "--label",
         "Orri",
         "--json",
-        "--",
-    ])
-    .arg(std::env::current_exe()?)
-    .args(["pane", "--block", block]);
+    ]);
+    if std::env::var_os("ORRI_VIEW").is_some_and(|v| v == "edit") {
+        rex.args(["--env", "ORRI_VIEW=edit"]);
+    }
+    if std::env::var_os("ORRI_CONFIG").is_some_and(|v| v == "user") {
+        rex.args(["--env", "ORRI_CONFIG=user"]);
+    }
+    rex.arg("--")
+        .arg(std::env::current_exe()?)
+        .args(["pane", "--block", block]);
     if let Some(line) = doc.line() {
         rex.args(["--line", &line.to_string()]);
     }

@@ -15,6 +15,20 @@ local own_config = vim.g.orri_user_config == 1
 local MAX_LINES = 20000
 local MAX_TABLE_ROWS = 400
 local state = {}
+local paper
+if not own_config and vim.env.ORRI_PAPER_LUA and vim.env.ORRI_READER and vim.base64
+  and vim.env.ORRI_VIEW ~= 'edit' and fn.executable('typst') == 1
+  and fn.executable('pdftoppm') == 1 then
+  paper = dofile(vim.env.ORRI_PAPER_LUA)
+end
+
+local function source()
+  return paper and paper.source() or api.nvim_get_current_buf()
+end
+
+local function read_page()
+  if paper and not vim.bo.modified then paper.read() end
+end
 
 local function st(buf)
   local s = state[buf]
@@ -464,6 +478,10 @@ end
 
 --- Show `path` in this Neovim. Called by `orri open` over the server socket.
 function M.open(path, line)
+  if paper then
+    if path ~= api.nvim_buf_get_name(source()) then paper.remember() end
+    paper.edit()
+  end
   if api.nvim_get_mode().mode:sub(1, 1) ~= 'n' then
     vim.cmd('stopinsert')
     api.nvim_feedkeys(api.nvim_replace_termcodes('<C-\\><C-n>', true, false, true), 'n', false)
@@ -475,6 +493,8 @@ function M.open(path, line)
   if line and line > 0 then
     pcall(api.nvim_win_set_cursor, 0, { math.min(line, api.nvim_buf_line_count(0)), 0 })
     vim.cmd('normal! zt')
+  else
+    read_page()
   end
   vim.cmd('redraw')
   return 'ok'
@@ -494,7 +514,7 @@ local function link_at_cursor()
   local col = api.nvim_win_get_cursor(0)[2] + 1
   for from, target, to in line:gmatch('()%[%[([^%]]+)%]%]()') do
     if col >= from and col < to then
-      return { wiki = target:match('^[^|#]+') }
+      return { dest = 'orri-wiki:' .. vim.trim(target:match('^[^|]*')) }
     end
   end
   for from, dest, to in line:gmatch('()%b[]%(([^%)%s]+)[^%)]*%)()') do
@@ -510,47 +530,72 @@ local function link_at_cursor()
   return nil
 end
 
-local function follow(link)
-  local here = fn.expand('%:p:h')
-  if link.wiki then
-    local root, name = wiki_root(here), vim.trim(link.wiki) .. '.md'
-    for _, pattern in ipairs({ name, '*/' .. name, '*/*/' .. name }) do
-      local hit = fn.globpath(root, pattern, false, true)[1]
-      if hit then
-        vim.cmd.edit(fn.fnameescape(hit))
-        return
-      end
-    end
-    vim.notify('No page named ' .. name .. ' under ' .. root, vim.log.levels.WARN)
+local function decode(s)
+  return (s:gsub('%%(%x%x)', function(hex) return string.char(tonumber(hex, 16)) end))
+end
+
+-- Resolve from the Markdown document even when the current buffer is a
+-- rendered page. Local navigation never passes a destination to a shell.
+function M.resolve(doc, dest)
+  if type(dest) ~= 'string' or dest:find('%c') then return end
+  local scheme = (dest:match('^(%a[%w+.%-]*):') or ''):lower()
+  if scheme == 'https' or scheme == 'http' or scheme == 'mailto' then
+    vim.ui.open(dest)
     return
   end
-  local dest = link.dest
-  if dest:match('^%a[%w+.%-]*:') then
-    vim.ui.open(dest)
-  elseif dest:sub(1, 1) == '#' then
+  local wiki = scheme == 'orri-wiki'
+  if scheme ~= '' and not wiki then return nil, 'Unsupported link scheme' end
+  if wiki then dest = dest:sub(11) end
+  local name, fragment = dest:match('^([^#]*)#?(.*)$')
+  name, fragment = decode(name), decode(fragment)
+  if name:find('%c') or fragment:find('%c') then return nil, 'Invalid link' end
+  local dir, path = vim.fs.dirname(doc), doc
+  if name ~= '' then
+    if wiki then
+      name = vim.trim(name)
+      if not name:lower():match('%.md$') then name = name .. '.md' end
+      if name:find('[*?%[%]{}`$\\]') then return nil, 'Invalid wiki link' end
+      local root = wiki_root(dir)
+      path = uv.fs_realpath(dir .. '/' .. name)
+      for _, prefix in ipairs({ '', '*/', '*/*/' }) do
+        if path then break end
+        path = fn.globpath(root, prefix .. name, false, true)[1]
+      end
+    else
+      path = name:sub(1, 1) == '/' and name or dir .. '/' .. name
+    end
+    path = path and uv.fs_realpath(path)
+    local stat = path and uv.fs_stat(path)
+    if not stat or stat.type ~= 'file' then return nil, 'Missing ' .. name end
+    local ext = fn.fnamemodify(path, ':e'):lower()
+    if ext ~= 'md' and ext ~= 'markdown' and ext ~= 'mdx' then
+      if vim.tbl_contains({ 'pdf', 'png', 'jpg', 'jpeg', 'webp' }, ext) then
+        vim.ui.open(path)
+        return
+      end
+      return nil, 'Unsupported file type'
+    end
+  end
+  if wiki then fragment = vim.trim(fragment):gsub('%s+', '-') end
+  return { path = path, anchor = fragment ~= '' and fn.tolower(fragment) or nil }
+end
+
+local function follow(link)
+  local doc = api.nvim_buf_get_name(0)
+  local target, err = M.resolve(doc, link.dest)
+  if err then vim.notify(err, vim.log.levels.WARN) end
+  if not target then return end
+  if target.path ~= doc then vim.cmd.edit(fn.fnameescape(target.path)) end
+  if target.anchor then
     for lnum, text in ipairs(api.nvim_buf_get_lines(0, 0, -1, false)) do
       local title = text:match('^#+%s+(.-)%s*$')
-      if title and slug(title) == dest:sub(2):lower() then
+      if title and slug(title) == slug(target.anchor) then
         vim.cmd("normal! m'")
         api.nvim_win_set_cursor(0, { lnum, 0 })
         return
       end
     end
-    vim.notify('No heading ' .. dest, vim.log.levels.WARN)
-  else
-    local path = dest:gsub('#.*$', ''):gsub('%%(%x%x)', function(hex)
-      return string.char(tonumber(hex, 16))
-    end)
-    if path:sub(1, 1) ~= '/' then
-      path = here .. '/' .. path
-    end
-    if not uv.fs_stat(path) then
-      vim.notify('Missing ' .. path, vim.log.levels.WARN)
-    elseif path:match('%.md$') or path:match('%.markdown$') then
-      vim.cmd.edit(fn.fnameescape(path))
-    else
-      vim.ui.open(path)
-    end
+    vim.notify('No heading #' .. target.anchor, vim.log.levels.WARN)
   end
 end
 
@@ -578,23 +623,25 @@ end
 --- Step to the next (1) or previous (-1) open document, wrapping around.
 function M.cycle(step)
   local all = docs()
-  local index = position(api.nvim_get_current_buf())
+  local index = position(source())
   if not index or #all < 2 then
     return
   end
-  api.nvim_set_current_buf(all[(index - 1 + step) % #all + 1])
+  M.pick(all[(index - 1 + step) % #all + 1])
 end
 
 --- Jump to a document from its tab. Also the tab bar's click handler.
 function M.pick(buf)
-  if api.nvim_buf_is_valid(buf) then
+  if api.nvim_buf_is_valid(buf) and buf ~= source() then
+    if paper then paper.remember(); paper.edit() end
     api.nvim_set_current_buf(buf)
+    read_page()
   end
 end
 
 --- The tab bar: one clickable tab per open document.
 function M.tabs()
-  local current, parts = api.nvim_get_current_buf(), {}
+  local current, parts = source(), {}
   for _, buf in ipairs(docs()) do
     local name = fn.fnamemodify(api.nvim_buf_get_name(buf), ':t:r'):gsub('%%', '%%%%')
     local mark = vim.bo[buf].modified and ' ●' or ''
@@ -646,6 +693,18 @@ local KEYS = {
 
 function M.help()
   local lines = { ' Orri', '' }
+  if paper then
+    vim.list_extend(lines, {
+      '  e          edit the Markdown in Neovim',
+      '  Esc        save and return to the typeset view',
+      '  j k Space  scroll down, up or one screen',
+      '  p          save PDF beside the Markdown',
+      '  r          refresh the typeset view',
+      '  Click      follow a link, or use ]l / [l and Enter',
+      '  Alt ← / →  back / forward (also Ctrl-o / Ctrl-i)',
+      '',
+    })
+  end
   for _, key in ipairs(KEYS) do
     local pad = string.rep(' ', 10 - fn.strdisplaywidth(key[1]))
     lines[#lines + 1] = '  ' .. key[1] .. pad .. ' ' .. key[2]
@@ -674,6 +733,8 @@ function M.help()
 end
 
 function M.status()
+  local status = paper and paper.status()
+  if status then return status end
   local buf = api.nvim_get_current_buf()
   local s = st(buf)
   local name, dir = fn.expand('%:t'), fn.pathshorten(fn.expand('%:~:h'))
@@ -683,9 +744,12 @@ function M.status()
   local left = ' %#OrriStatusName#' .. name:gsub('%%', '%%%%') .. '%*'
   if s.conflict then
     left = left .. '  %#OrriStatusWarn#changed on disk · :e! load · :w! keep%*'
+  elseif vim.b[buf].orri_warning then
+    return left .. '  %#OrriStatusWarn#' .. vim.b[buf].orri_warning:gsub('%%', '%%%%') .. '%*'
   elseif vim.bo[buf].modified then
     left = left .. '  %#OrriStatusWarn#● unsaved%*'
   end
+  if paper then return left .. '%=Esc save & read · Ctrl-s save · q close ' end
   local minutes = math.max(1, math.floor(s.words / 220 + 0.5))
   local right = string.format('%d words · %d min', s.words, minutes)
   if s.source then
@@ -796,6 +860,17 @@ local function keys(buf)
   local function map(mode, lhs, rhs, desc)
     vim.keymap.set(mode, lhs, rhs, { buffer = buf, silent = true, nowait = true, desc = desc })
   end
+  if paper then
+    local function preview()
+      vim.cmd('silent! checktime ' .. buf)
+      if not st(buf).conflict then paper.read() end
+    end
+    map('n', '<Esc>', preview, 'Save and return to the typeset view')
+    map('i', '<Esc>', function()
+      vim.cmd.stopinsert()
+      vim.schedule(function() if api.nvim_get_current_buf() == buf then preview() end end)
+    end, 'Save and return to the typeset view')
+  end
   map('n', 'q', '<Cmd>confirm qall<CR>', 'Close the pane')
   map('n', '<CR>', M.enter, 'Follow a link or tick a checkbox')
   for _, lhs in ipairs({ '<Tab>', '<Right>' }) do
@@ -808,6 +883,8 @@ local function keys(buf)
       M.cycle(-1)
     end, 'Previous document')
   end
+  map('n', '<M-Left>', '<C-o>', 'Jump back')
+  map('n', '<M-Right>', '<C-i>', 'Jump forward')
   map('n', '<BS>', '<Cmd>silent! buffer #<CR>', 'Previous document')
   map({ 'n', 'i' }, '<C-s>', '<Cmd>silent update<CR>', 'Save')
   map('n', 'g?', M.help, 'Keys')
@@ -845,6 +922,10 @@ local function live_reload()
       if ev.event ~= 'FileChangedShellPost' then
         st(ev.buf).conflict = false
       end
+      if paper and ev.event == 'FileChangedShellPost' then
+        -- A hidden document is reloaded in a temporary window.
+        vim.schedule(function() paper.changed(ev.buf) end)
+      end
       if not own_config then
         M.render(ev.buf)
       end
@@ -858,7 +939,7 @@ local function live_reload()
   local timer = uv.new_timer()
   timer:start(1000, 1000, vim.schedule_wrap(function()
     if fn.getcmdwintype() == '' and api.nvim_get_mode().mode:sub(1, 1) ~= 'c' then
-      vim.cmd('silent! checktime')
+      vim.cmd('silent! checktime ' .. source())
     end
   end))
   api.nvim_create_autocmd('VimLeavePre', {
@@ -891,6 +972,12 @@ local function setup()
     vim.notify('Orri needs Neovim 0.10 or newer for the rendered view', vim.log.levels.WARN)
     return
   end
+  vim.filetype.add({
+    pattern = {
+      ['.*%.[mM][dD][xX]?'] = 'markdown',
+      ['.*%.[mM][aA][rR][kK][dD][oO][wW][nN]'] = 'markdown',
+    },
+  })
   vim.o.termguicolors = true
   vim.o.laststatus = 2
   vim.o.showmode = true
@@ -911,6 +998,9 @@ local function setup()
   vim.opt.shortmess:append('I')
   palette()
   autosave()
+  if paper and not vim.env.ORRI_START_EDIT then
+    api.nvim_create_autocmd('VimEnter', { group = group, once = true, callback = vim.schedule_wrap(read_page) })
+  end
   api.nvim_create_autocmd({ 'ColorScheme', 'OptionSet' }, {
     group = group,
     callback = function(ev)

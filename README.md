@@ -41,8 +41,9 @@ the wiki installer.
 
 ## Read and edit a document beside the agent
 
-[**Orri**](orri/README.md) shows a Markdown file in Neovim with boxed tables,
-heading bands, checkboxes and live reload, and edits it in place. Run
+[**Orri**](orri/README.md) shows live typeset Markdown pages in Rex with
+Mermaid diagrams and equations. Press `e` to edit in Neovim and `Esc` to save
+and read. Install Typst and Poppler to enable the page view. Run
 `cargo install --locked --path orri --root ~/.local`, then `orri demo`.
 Inside Rex, agents run `orri open FILE` to put an RFC, PRD or design doc in
 a side pane when that document is the task. The `orri` skill decides when.
