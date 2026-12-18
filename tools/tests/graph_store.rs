@@ -269,3 +269,46 @@ echo "[{\"number\":$number,\"title\":\"Change\",\"updatedAt\":\"2026-04-04T11:00
     assert!(!has("gh:org/b#42") && has("gh:org/a#43") && has("sam"));
     assert!(!wiki.run(&["today"]).contains("cannot list PRs"));
 }
+
+#[test]
+fn unchanged_build_keeps_revision_and_repairs_only_damaged_outputs() {
+    let wiki = Wiki::new("versions");
+    let paths = &wiki.0;
+    let page = paths.root.join("projects/app.md");
+    fs::write(&page, "---\ntitle: Application\n---\n").unwrap();
+    fs::write(
+        paths.root.join("projects/lib.md"),
+        "---\ntitle: Library\n---\n",
+    )
+    .unwrap();
+    wiki.run(&["build", "pages"]);
+    let first = kg::store::snapshot(paths).unwrap().revision;
+    let next = wiki.run(&["build", "pages"]);
+    assert!(!next.contains("wrote "), "{next}");
+    assert_eq!(kg::store::snapshot(paths).unwrap().revision, first);
+    fs::write(paths.views().join("work.md"), "broken").unwrap();
+    let status = || {
+        serde_json::from_str::<serde_json::Value>(&wiki.run(&["today"])).unwrap()["publication"]
+            .clone()
+    };
+    assert_eq!(status()["stale_views"], serde_json::json!(["work"]));
+    let repaired = wiki.run(&["build", "pages"]);
+    assert!(repaired.contains("work.md") && !repaired.contains("health.md"));
+    wiki.run(&["edge", "add", "app", "DEPENDS_ON", "lib"]);
+    wiki.run(&["extract", "pages"]);
+    assert_eq!(status()["pending_fusion"], true);
+    wiki.run(&["build", "pages"]);
+    assert_ne!(kg::store::snapshot(paths).unwrap().revision, first);
+    assert_eq!(status()["pending_fusion"], false);
+    assert!(wiki.run(&["why", "lib"]).contains("DEPENDS_ON"));
+    fs::remove_file(page).unwrap();
+    wiki.run(&["build", "pages"]);
+    assert!(kg::store::snapshot(paths).unwrap().edges.is_empty());
+    let db = Connection::open(paths.root.join(kg::store::DATABASE)).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM page_cache", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}

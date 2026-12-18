@@ -141,6 +141,21 @@ pub fn collect(paths: &Paths) -> Value {
         warnings.push(format!("cannot read graph freshness: {e}"));
         Default::default()
     });
+    let publication = kg::version::status(paths).unwrap_or_else(|e| {
+        warnings.push(format!("cannot verify publication: {e}"));
+        Value::Null
+    });
+    if publication["pending_fusion"] == true {
+        warnings.push("sources changed since publication, run sare fuse and sare serve".into());
+    }
+    if let Some(stale) = publication["stale_views"]
+        .as_array()
+        .filter(|v| !v.is_empty())
+    {
+        warnings.push(format!(
+            "missing or outdated views {stale:?}, run sare serve"
+        ));
+    }
     let scopes = super::github::scopes(paths).unwrap_or_else(|e| {
         warnings.push(format!("cannot read GitHub scopes: {e}"));
         Default::default()
@@ -155,7 +170,7 @@ pub fn collect(paths: &Paths) -> Value {
         .map(|name| (name.to_string(), json!(stamps.get(name))))
         .collect();
     json!({"collected_at": crate::clock::stamp(), "root": paths.root,
-        "source_freshness": freshness, "github_scopes": scopes, "views": views, "active_projects": projects,
+        "publication": publication, "source_freshness": freshness, "github_scopes": scopes, "views": views, "active_projects": projects,
         "git": git, "proposals": proposals, "proposals_truncated": proposals_truncated, "proposal_window": "latest 30 proposal dates, at most 100 open items",
         "last_log_entries_newest_first": entries, "log_error": log.get("error"),
         "latest_briefing": latest, "warnings": warnings,

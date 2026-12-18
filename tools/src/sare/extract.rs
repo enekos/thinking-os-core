@@ -3,6 +3,7 @@ use regex::Regex;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Pull {
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
@@ -16,137 +17,251 @@ pub(super) fn re_of(pattern: &'static str) -> Regex {
 // ---------------------------------------------------------------- pages
 
 pub fn pages(paths: &Paths, ont: &Ontology) -> kg::store::Result<Pull> {
-    let mut nodes = Vec::new();
-    let mut edges: Vec<Edge> = Vec::new();
-    let mut problems = Vec::new();
-
+    use kg::{store, version};
     let claims = kg::claims::Claims::for_extraction(paths)?;
-    for (nid, ntype, path) in kg::wiki_pages(&paths.root) {
-        let fm = claims.page(paths, &path)?;
-        let rel_path = paths.rel(&path);
-        let id = ont.canon(&nid);
-        let mut node = Node::new(&id, &ntype);
-        let title = fm.text("title");
-        node.title = kg::clean(if title.is_empty() { &nid } else { &title });
-        node.summary = kg::clean(&fm.text("summary"));
-        node.status = kg::clean(&fm.text("status"));
-        node.updated = kg::clean(&fm.text("updated"));
-        if ntype == "test" {
-            let ran_at = kg::clean(&fm.text("ran_at"));
-            if !ran_at.is_empty() {
-                node.updated = ran_at;
-            }
-            let command = kg::clean(&fm.text("command"));
-            let exit_code = kg::clean(&fm.text("exit_code"));
-            node.state = if exit_code.is_empty() {
-                command
-            } else {
-                format!("exit {exit_code} · {command}")
-            };
-        } else if ntype == "attempt" {
-            node.state = kg::clean(&fm.text("rejection"));
-        } else if ntype == "task"
-            && let Some(nominated) = nomination(&fm)
-        {
-            node.state = nominated.why.clone();
-            if nominated.concepts.is_empty() || nominated.why.is_empty() {
-                problems.push(format!("{rel_path}: exemplar needs at least one concept and a why"));
-            }
-        }
-        node.path = rel_path.clone();
-        let updated = node.updated.clone();
-        nodes.push(node);
-
-        for (rel, raw_target) in claims.edges(&rel_path) {
-            let target = if ["gh:", "lin:", "svc:", "commit:", "path:", "local:"]
-                .iter()
-                .any(|prefix| raw_target.starts_with(prefix))
-            {
-                raw_target.to_string()
-            } else {
-                kg::slug(raw_target)
-            };
-            if !ont.has_relation(rel) {
-                problems.push(format!("{rel_path}: unknown relation {rel}"));
-                continue;
-            }
-            if ntype == "test" && rel == "VERIFIES" && !passing_test(&fm) {
-                problems.push(format!("{rel_path}: a failed or incomplete test cannot declare VERIFIES"));
-                continue;
-            }
-            if rel == "EXEMPLIFIES" {
-                problems.push(format!(
-                    "{rel_path}: EXEMPLIFIES is earned through a nomination, never declared"
-                ));
-                continue;
-            }
-            edges.push(Edge::new(&id, rel, &ont.canon(&target), &updated, "page", 1.0, &rel_path));
-        }
-
-        let parent = fm.text("parent");
-        if !parent.is_empty() {
-            edges.push(Edge::new(&id, "PART_OF", &ont.canon(&kg::slug(&parent)), "", "page", 1.0, &rel_path));
-        }
-        for src in fm.list("sources") {
-            edges.push(Edge::new(&id, "EVIDENCED_BY", &ont.canon(&kg::slug(&src)), "", "page", 1.0, &rel_path));
-        }
-
-        let (field, relation) = match ntype.as_str() {
-            "task" => ("project", "PART_OF"),
-            "attempt" => ("task", "ATTEMPTS"),
-            "test" => ("task", "TESTS"),
-            _ => ("", ""),
+    let ontology = version::fingerprint(ont)?;
+    let mut db = store::writer(paths)?;
+    let mut pull = Pull::default();
+    let mut updates = Vec::new();
+    let mut live = HashSet::new();
+    for (nid, kind, path) in kg::wiki_pages(&paths.root) {
+        let rel = paths.rel(&path);
+        let text = std::fs::read_to_string(&path)?;
+        let key = claims.page_key(&rel, &text, &ontology)?;
+        let mut part = if let Some(hit) = cached_page(&db, &rel, &key)? {
+            hit
+        } else {
+            let fm = claims.assemble(paths, &path, kg::page::parse(text))?;
+            let part = project_page(ont, &claims, &nid, &kind, rel.clone(), fm);
+            updates.push((rel.clone(), key, serde_json::to_string(&part)?));
+            part
         };
-        if !field.is_empty() {
-            let target = kg::slug(&fm.text(field));
-            if target.is_empty() {
-                problems.push(format!("{rel_path}: {field} is required"));
-            } else {
-                let target = ont.canon(&target);
-                edges.push(Edge::new(&id, relation, &target, &updated, "page", 1.0, &rel_path));
-                if ntype == "test" && passing_test(&fm) {
-                    edges.push(Edge::new(&id, "VERIFIES", &target, &updated, "page", 1.0, &rel_path));
-                }
-            }
+        live.insert(rel);
+        pull.nodes.append(&mut part.nodes);
+        pull.edges.append(&mut part.edges);
+        pull.problems.append(&mut part.problems);
+    }
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    for update in updates {
+        tx.execute("INSERT OR REPLACE INTO page_cache VALUES (?,?,?)", update)?;
+    }
+    let old = tx
+        .prepare("SELECT path FROM page_cache")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    for path in old {
+        if !live.contains(&path) {
+            tx.execute("DELETE FROM page_cache WHERE path=?", [path])?;
         }
-        if ntype == "task" && !fm.text("issue").is_empty() {
-            edges.push(Edge::new(&id, "TRACKS", &ont.canon(&fm.text("issue")), &updated, "page", 1.0, &rel_path));
-        }
-        if ntype == "task" && !fm.list("commits").is_empty() && fm.text("project").is_empty() {
-            problems.push(format!("{rel_path}: commits require a project so their SHAs can be resolved"));
-        }
-        if ntype == "test" {
-            for required in ["commit", "command", "ran_at", "exit_code"] {
-                if fm.text(required).is_empty() {
-                    problems.push(format!("{rel_path}: {required} is required for a test result"));
-                }
-            }
-            if fm.text("status") == "passed" && !passing_test(&fm) {
-                problems.push(format!("{rel_path}: a passed test must have exit_code: 0"));
-            }
-        }
-        if ntype == "attempt" && fm.text("rejection").is_empty() {
-            problems.push(format!("{rel_path}: rejection is required so the failed approach remains useful"));
-        }
+    }
+    store::write_source(
+        &tx,
+        "pages",
+        &crate::clock::stamp(),
+        &pull.nodes,
+        &pull.edges,
+        &[],
+    )?;
+    tx.commit()?;
+    Ok(pull)
+}
 
-        let typed: HashSet<String> = edges
+fn cached_page(
+    db: &rusqlite::Connection,
+    path: &str,
+    key: &str,
+) -> kg::store::Result<Option<Pull>> {
+    use rusqlite::OptionalExtension;
+    let stored: Option<String> = db
+        .query_row(
+            "SELECT projection FROM page_cache WHERE path=? AND inputs=?",
+            (path, key),
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(stored.and_then(|json| serde_json::from_str(&json).ok()))
+}
+
+fn project_page(
+    ont: &Ontology,
+    claims: &kg::claims::Claims,
+    nid: &str,
+    ntype: &str,
+    rel_path: String,
+    fm: kg::Front,
+) -> Pull {
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    let mut problems = Vec::new();
+    let id = ont.canon(nid);
+    let mut node = Node::new(&id, ntype);
+    let title = fm.text("title");
+    node.title = kg::clean(if title.is_empty() { nid } else { &title });
+    node.summary = kg::clean(&fm.text("summary"));
+    node.status = kg::clean(&fm.text("status"));
+    node.updated = kg::clean(&fm.text("updated"));
+    if ntype == "test" {
+        let ran_at = kg::clean(&fm.text("ran_at"));
+        if !ran_at.is_empty() {
+            node.updated = ran_at;
+        }
+        let command = kg::clean(&fm.text("command"));
+        let exit_code = kg::clean(&fm.text("exit_code"));
+        node.state = if exit_code.is_empty() {
+            command
+        } else {
+            format!("exit {exit_code} · {command}")
+        };
+    } else if ntype == "attempt" {
+        node.state = kg::clean(&fm.text("rejection"));
+    } else if ntype == "task"
+        && let Some(nominated) = nomination(&fm)
+    {
+        node.state = nominated.why.clone();
+        if nominated.concepts.is_empty() || nominated.why.is_empty() {
+            problems.push(format!(
+                "{rel_path}: exemplar needs at least one concept and a why"
+            ));
+        }
+    }
+    node.path = rel_path.clone();
+    let updated = node.updated.clone();
+    nodes.push(node);
+
+    for (rel, raw_target) in claims.edges(&rel_path) {
+        let target = if ["gh:", "lin:", "svc:", "commit:", "path:", "local:"]
             .iter()
-            .filter(|e| e.src == id)
-            .map(|e| e.dst.clone())
-            .collect();
-        for link in fm.list("links") {
-            let target = ont.canon(&kg::slug(&link));
-            if !target.is_empty() && target != id && !typed.contains(&target) {
-                edges.push(Edge::new(&id, "MENTIONS", &target, "", "legacy", 0.5, &rel_path));
+            .any(|prefix| raw_target.starts_with(prefix))
+        {
+            raw_target.to_string()
+        } else {
+            kg::slug(raw_target)
+        };
+        if !ont.has_relation(rel) {
+            problems.push(format!("{rel_path}: unknown relation {rel}"));
+            continue;
+        }
+        if ntype == "test" && rel == "VERIFIES" && !passing_test(&fm) {
+            problems.push(format!(
+                "{rel_path}: a failed or incomplete test cannot declare VERIFIES"
+            ));
+            continue;
+        }
+        if rel == "EXEMPLIFIES" {
+            problems.push(format!(
+                "{rel_path}: EXEMPLIFIES is earned through a nomination, never declared"
+            ));
+            continue;
+        }
+        edges.push(Edge::new(
+            &id,
+            rel,
+            &ont.canon(&target),
+            &updated,
+            "page",
+            1.0,
+            &rel_path,
+        ));
+    }
+
+    let parent = fm.text("parent");
+    if !parent.is_empty() {
+        edges.push(Edge::new(
+            &id,
+            "PART_OF",
+            &ont.canon(&kg::slug(&parent)),
+            "",
+            "page",
+            1.0,
+            &rel_path,
+        ));
+    }
+    for src in fm.list("sources") {
+        edges.push(Edge::new(
+            &id,
+            "EVIDENCED_BY",
+            &ont.canon(&kg::slug(&src)),
+            "",
+            "page",
+            1.0,
+            &rel_path,
+        ));
+    }
+
+    let (field, relation) = match ntype {
+        "task" => ("project", "PART_OF"),
+        "attempt" => ("task", "ATTEMPTS"),
+        "test" => ("task", "TESTS"),
+        _ => ("", ""),
+    };
+    if !field.is_empty() {
+        let target = kg::slug(&fm.text(field));
+        if target.is_empty() {
+            problems.push(format!("{rel_path}: {field} is required"));
+        } else {
+            let target = ont.canon(&target);
+            edges.push(Edge::new(
+                &id, relation, &target, &updated, "page", 1.0, &rel_path,
+            ));
+            if ntype == "test" && passing_test(&fm) {
+                edges.push(Edge::new(
+                    &id, "VERIFIES", &target, &updated, "page", 1.0, &rel_path,
+                ));
             }
         }
     }
-    kg::dump_raw(paths, "pages", &nodes, &edges)?;
-    Ok(Pull {
+    if ntype == "task" && !fm.text("issue").is_empty() {
+        edges.push(Edge::new(
+            &id,
+            "TRACKS",
+            &ont.canon(&fm.text("issue")),
+            &updated,
+            "page",
+            1.0,
+            &rel_path,
+        ));
+    }
+    if ntype == "task" && !fm.list("commits").is_empty() && fm.text("project").is_empty() {
+        problems.push(format!(
+            "{rel_path}: commits require a project so their SHAs can be resolved"
+        ));
+    }
+    if ntype == "test" {
+        for required in ["commit", "command", "ran_at", "exit_code"] {
+            if fm.text(required).is_empty() {
+                problems.push(format!(
+                    "{rel_path}: {required} is required for a test result"
+                ));
+            }
+        }
+        if fm.text("status") == "passed" && !passing_test(&fm) {
+            problems.push(format!("{rel_path}: a passed test must have exit_code: 0"));
+        }
+    }
+    if ntype == "attempt" && fm.text("rejection").is_empty() {
+        problems.push(format!(
+            "{rel_path}: rejection is required so the failed approach remains useful"
+        ));
+    }
+
+    let typed: HashSet<String> = edges
+        .iter()
+        .filter(|e| e.src == id)
+        .map(|e| e.dst.clone())
+        .collect();
+    for link in fm.list("links") {
+        let target = ont.canon(&kg::slug(&link));
+        if !target.is_empty() && target != id && !typed.contains(&target) {
+            edges.push(Edge::new(
+                &id, "MENTIONS", &target, "", "legacy", 0.5, &rel_path,
+            ));
+        }
+    }
+    Pull {
         nodes,
         edges,
         problems,
-    })
+    }
 }
 
 // ---------------------------------------------------------------- git

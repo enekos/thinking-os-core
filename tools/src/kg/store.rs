@@ -66,6 +66,7 @@ pub(crate) fn writer(paths: &Paths) -> Result<Connection> {
     }
     let db = connect(&path, flags)?;
     check(&db)?;
+    super::version::ensure(&db)?;
     Ok(db)
 }
 
@@ -96,8 +97,18 @@ pub(crate) fn write_source(
     edges: &[Edge],
     held: &[(String, String, String)],
 ) -> Result<()> {
+    let digest = super::version::fingerprint((nodes, edges, held))?;
+    if tx.execute(
+        "UPDATE sources SET extracted_at=? WHERE name=? AND EXISTS(
+          SELECT 1 FROM source_versions WHERE name=? AND digest=?)",
+        (stamp, name, name, &digest),
+    )? == 1
+    {
+        return Ok(());
+    }
     tx.execute("DELETE FROM sources WHERE name=?", [name])?;
     tx.execute("INSERT INTO sources VALUES (?,?)", (name, stamp))?;
+    tx.execute("INSERT INTO source_versions VALUES (?,?)", (name, digest))?;
     {
         let mut insert = tx.prepare("INSERT INTO raw_nodes VALUES (?,?,?,?,?,?,?,?,?,?)")?;
         for n in nodes {
@@ -257,7 +268,7 @@ fn rows(db: &Connection, sql: &str) -> Result<Vec<Row>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-fn revision(db: &Connection) -> Result<String> {
+pub(crate) fn revision(db: &Connection) -> Result<String> {
     db.query_row("SELECT revision FROM publication WHERE slot=1", [], |r| {
         r.get(0)
     })

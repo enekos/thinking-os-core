@@ -93,9 +93,13 @@ fn extract_all(paths: &Paths, ont: &Ontology, which: &str) -> os::kg::store::Res
     Ok(0)
 }
 
-fn run_fuse(paths: &Paths, ont: &Ontology, strict: bool, quiet: bool) -> i32 {
-    let fused = match fuse::fuse(paths, ont) {
-        Ok(fused) => fused,
+fn run_fuse(paths: &Paths, ont: &Ontology, strict: bool, quiet: bool, reuse: bool) -> i32 {
+    let fused = match fuse::publish(paths, ont, reuse) {
+        Ok(Some(fused)) => fused,
+        Ok(None) => {
+            println!("unchanged graph, reused publication");
+            return 0;
+        }
         Err(e) => {
             eprintln!("sare: cannot publish graph: {e}");
             return 1;
@@ -213,7 +217,7 @@ fn run() -> os::kg::store::Result<()> {
             };
             let mut code = extract_all(&paths, &ont, which)?;
             if code == 0 {
-                code = run_fuse(&paths, &ont, false, false);
+                code = run_fuse(&paths, &ont, false, false, true);
             }
             if code == 0 {
                 code = run_serve(&paths, &ont);
@@ -235,7 +239,7 @@ fn run() -> os::kg::store::Result<()> {
                 },
             )?
         }
-        "fuse" => run_fuse(&paths, &ont, flag("--strict"), flag("--quiet")),
+        "fuse" => run_fuse(&paths, &ont, flag("--strict"), flag("--quiet"), false),
         "serve" => run_serve(&paths, &ont),
         "hop" => {
             let Some(node) = positional.first() else {

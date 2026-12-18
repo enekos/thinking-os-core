@@ -2,7 +2,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct Relation {
     #[serde(default)]
     pub domain: Vec<String>,
@@ -23,18 +23,18 @@ impl Relation {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct Provenance {
     pub conf: f64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct Fusion {
     #[serde(default)]
     pub aliases: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct Gate {
     pub max_mentions_ratio: f64,
     pub stale_project_days: i64,
@@ -46,7 +46,7 @@ fn default_exemplar_paths() -> usize {
     25
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct Ontology {
     pub nodes: BTreeMap<String, serde_yaml::Value>,
     pub relations: BTreeMap<String, Relation>,
