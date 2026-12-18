@@ -141,12 +141,21 @@ pub fn collect(paths: &Paths) -> Value {
         warnings.push(format!("cannot read graph freshness: {e}"));
         Default::default()
     });
+    let scopes = super::github::scopes(paths).unwrap_or_else(|e| {
+        warnings.push(format!("cannot read GitHub scopes: {e}"));
+        Default::default()
+    });
+    for scope in scopes.values() {
+        if let Some(reason) = &scope.warning {
+            warnings.push(format!("{reason} (stale or unavailable)"));
+        }
+    }
     let freshness: serde_json::Map<String, Value> = super::fuse::SOURCES
         .into_iter()
         .map(|name| (name.to_string(), json!(stamps.get(name))))
         .collect();
     json!({"collected_at": crate::clock::stamp(), "root": paths.root,
-        "source_freshness": freshness, "views": views, "active_projects": projects,
+        "source_freshness": freshness, "github_scopes": scopes, "views": views, "active_projects": projects,
         "git": git, "proposals": proposals, "proposals_truncated": proposals_truncated, "proposal_window": "latest 30 proposal dates, at most 100 open items",
         "last_log_entries_newest_first": entries, "log_error": log.get("error"),
         "latest_briefing": latest, "warnings": warnings,

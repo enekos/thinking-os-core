@@ -1,5 +1,6 @@
 pub mod extract;
 pub mod fuse;
+mod github;
 pub mod retype;
 pub mod serve;
 pub mod today;

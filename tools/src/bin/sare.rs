@@ -6,6 +6,7 @@ sare — the thinking-os graph pipeline
 
   sare build [pages|local]        extract + fuse + serve (local: pages + git, no network)
   sare extract [all|pages|git|github|github-issues|linear]   (linear joins `all` once os.yaml has a `linear:` key)
+  sare extract github --retry     retry failed scopes, reuse successful repositories
   sare migrate                    import legacy metadata and cached sources into SQLite
   sare edge list PAGE
   sare edge add|remove PAGE REL|FIELD TARGET
@@ -46,7 +47,7 @@ fn extract_all(paths: &Paths, ont: &Ontology, which: &str) -> os::kg::store::Res
                 repo_ids = p.nodes.iter().map(|n| n.id.clone()).collect();
                 Ok(p)
             }
-            "github" => {
+            "github" | "github-retry" => {
                 if repo_ids.is_empty() {
                     repo_ids = os::kg::load_raw(paths, "git")?
                         .nodes
@@ -54,7 +55,11 @@ fn extract_all(paths: &Paths, ont: &Ontology, which: &str) -> os::kg::store::Res
                         .map(|n| n.id.clone())
                         .collect();
                 }
-                extract::github(paths, ont, &repo_ids)
+                if name == "github-retry" {
+                    extract::retry_github(paths, ont, &repo_ids)
+                } else {
+                    extract::github(paths, ont, &repo_ids)
+                }
             }
             "github-issues" => os::watch::github_issues::extract(paths, ont),
             "linear" => extract::linear(paths, ont),
@@ -217,7 +222,18 @@ fn run() -> os::kg::store::Result<()> {
         }
         "extract" => {
             let which = positional.first().map(String::as_str).unwrap_or("all");
-            extract_all(&paths, &ont, which)?
+            if flag("--retry") && which != "github" {
+                return Err("--retry requires extract github".into());
+            }
+            extract_all(
+                &paths,
+                &ont,
+                if flag("--retry") {
+                    "github-retry"
+                } else {
+                    which
+                },
+            )?
         }
         "fuse" => run_fuse(&paths, &ont, flag("--strict"), flag("--quiet")),
         "serve" => run_serve(&paths, &ont),
