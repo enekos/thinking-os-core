@@ -6,7 +6,7 @@ in Neovim. The preview follows changes on disk. Try `orri demo` to see
 
 ## Typeset pages and PDF
 
-Install Typst 0.15 or newer and Poppler (`pdfinfo` and `pdftoppm`) for the
+Install Typst 0.15 or newer and Poppler (`pdftoppm`) for the
 page view. On macOS, use `brew install typst poppler`. Orri uses the Kitty
 graphics protocol in Rex. Other terminals, missing tools and
 `ORRI_VIEW=edit` use the Neovim editor directly. `--line N` goes to that
@@ -14,7 +14,13 @@ line in the editor.
 
 | In a typeset view | Action |
 | --- | --- |
-| Mouse wheel, `j`, `k`, Space | Scroll or advance a screen |
+| Click a link | Follow a wiki, Markdown, heading or web link |
+| `]l`, `[l`, Enter | Select the next or previous link, then open it |
+| Alt-←, Alt-→ | Go back or forward and restore the reading position |
+| Backspace or Ctrl-o, Ctrl-i | Back, forward (Ctrl-i requires a terminal that distinguishes it from Tab) |
+| Mouse wheel, `j`, `k` | Scroll in small steps |
+| Space or Page Down, Page Up | Scroll one screen down or up |
+| Ctrl-d, Ctrl-u | Scroll half a screen down or up |
 | `gg`, `G` | Beginning or end |
 | `e`, `i` | Open the source in normal or insert mode |
 | Esc in the editor | Save and return to the page unless a file conflict needs attention |
@@ -23,9 +29,15 @@ line in the editor.
 | `r` | Refresh, including changed images |
 | `q` | Close |
 
+Relative Markdown links and `[[page#Heading|label]]` open in the pane.
+Web links open in your browser. The status line shows the destination when
+you select a link with the keyboard. Use Alt-← to return from a heading or
+another document. A new jump clears forward history.
+
 Export from any terminal with `orri pdf notes.md` or
 `orri pdf notes.md out.pdf`. Orri preserves existing PDFs. For text selection
 use the exported PDF or the editor. The preview consists of page images.
+Standard links remain active in the PDF. Wiki links export as text.
 
 - Typst loads pinned cmarker and MiTeX packages on first use and caches them.
   The Markdown and diagrams stay local. The template uses New Computer Modern.
@@ -78,6 +90,7 @@ another Neovim binary.
 | Enter | Follow the link under the cursor, or tick a checkbox |
 | Tab / Shift-Tab, → / ←, or click a tab | Next or previous open document |
 | Backspace | Back to the document you came from |
+| Alt-←, Alt-→ | Navigate the Neovim jump list |
 | `gO`, `]]` / `[[` | Outline, next or previous heading (Neovim 0.11 or newer) |
 | `gs` | Show or hide the Markdown source for the whole document |
 | `gw` | Wrap long lines or scroll sideways |
@@ -141,7 +154,8 @@ Run `make check-orri` from the repository root for formatting, Clippy,
 tests and unused-dependency checks. Run `cargo deny check` inside `orri/`
 for the dependency policy. In `orri/`, run
 `cargo test --locked -- --include-ignored` with the page tools installed to
-exercise PDF compilation, Kitty placement, editing, reload and pane reuse.
+exercise PDF compilation, Kitty placement, link navigation, scrolling,
+editing, reload and pane reuse.
 The editor test drives `src/orri.lua` in a
 headless Neovim and reports `SKIPPED` when Neovim 0.10 or newer is not on
 `PATH`. Set `ORRI_REQUIRE_NVIM=1` to make that a failure, as CI does.

@@ -56,8 +56,12 @@ function P.status()
   local p = active
   local name = fn.fnamemodify(p.path, ':t'):gsub('%%', '%%%%')
   local pos = p.count and string.format('%d / %d', page_at(p, fn.line('.')), p.count) or 'Typesetting…'
+  if p.selected then
+    return ' Enter  ' .. p.links[p.selected].dest:gsub('%%', '%%%%') .. '%= [l / ]l '
+  end
   if p.message then return ' ' .. p.message:gsub('%%', '%%%%') end
-  return ' %#OrriStatusName#' .. name .. '%*  ' .. pos .. '%=e edit · p PDF · q close '
+  local hint = api.nvim_win_get_width(0) >= 86 and 'Alt ←/→ history · ' or ''
+  return ' %#OrriStatusName#' .. name .. '%*  ' .. pos .. '%=' .. hint .. 'e edit · p PDF · q close '
 end
 
 local function release(p, n)
@@ -80,7 +84,7 @@ local function close(p)
   if active ~= p then return end
   active = nil
   if p.count then
-    vim.b[p.source].orri_position = (fn.line('.') - 1) / p.stride
+    vim.b[p.source].orri_position = (fn.line('w0') - 1) / p.stride
     clear(p)
   end
   if p.pdf then fn.delete(p.pdf) end
@@ -119,8 +123,9 @@ end
 -- image, one PNG and at most one rasterizer. Late callbacks cannot reuse it.
 local function visible(p)
   if not current(p) or not p.count then return end
-  local first = math.max(1, page_at(p, fn.line('w0')) - 1)
-  local last = math.min(p.count, page_at(p, fn.line('w$')) + 1)
+  local top = page_at(p, fn.line('w0'))
+  local bottom = page_at(p, fn.line('w$'))
+  local first, last = math.max(1, top - 1), math.min(p.count, bottom + 2)
   local used, jobs = {}, 0
   for n, page in pairs(p.pages) do
     if n < first or n > last then
@@ -130,7 +135,13 @@ local function visible(p)
       if page.job then jobs = jobs + 1 end
     end
   end
-  for n = first, last do
+  -- Paint the viewport before speculating about neighbouring pages.
+  local order = {}
+  for n = top, bottom do order[#order + 1] = n end
+  if bottom < last then order[#order + 1] = bottom + 1 end
+  if first < top then order[#order + 1] = first end
+  if bottom + 1 < last then order[#order + 1] = last end
+  for _, n in ipairs(order) do
     if jobs >= 2 then break end
     if not p.pages[n] then
       jobs = jobs + 1
@@ -158,16 +169,177 @@ local function visible(p)
   end
 end
 
+-- Store positions in page units so history still works after a resize.
+local back, forward = {}, {}
+local function position(p)
+  if not p.count then return p.start or 0 end
+  return (fn.line('w0') - 1) / p.stride
+end
+
+local function push(stack, p)
+  if #stack == 100 then table.remove(stack, 1) end
+  stack[#stack + 1] = { path = p.path, position = position(p) }
+end
+
+function P.remember()
+  if not active then return end
+  push(back, active)
+  forward = {}
+end
+
+local function seek(p, top)
+  local limit = math.max(1, p.count * p.stride - api.nvim_win_get_height(0) + 1)
+  top = math.min(limit, math.max(1, top))
+  fn.winrestview({ topline = top, lnum = top, col = 0 })
+  visible(p)
+end
+
+local function jump(p, offset)
+  p.motion, p.selected = nil, nil
+  seek(p, 1 + math.floor(offset * p.stride + 0.5))
+end
+
+local function visit(p, target)
+  if target.path == p.path then
+    jump(p, target.position)
+  else
+    P.edit()
+    local buf = fn.bufadd(target.path)
+    vim.bo[buf].buflisted = true
+    api.nvim_set_current_buf(buf)
+    if not vim.bo[buf].modified then P.read(target) end
+  end
+end
+
+local function travel(p, from, to)
+  while #from > 0 do
+    local entry = table.remove(from)
+    if fn.filereadable(entry.path) == 1 then
+      push(to, p)
+      visit(p, entry)
+      return
+    end
+  end
+end
+
+local function follow(p, dest)
+  local target, err = Orri.resolve(p.path, dest)
+  if err then vim.notify(err, vim.log.levels.WARN) end
+  if not target then return end
+  if target.path == p.path and target.anchor and not p.headings[target.anchor] then
+    vim.notify('Missing heading #' .. target.anchor, vim.log.levels.WARN)
+    return
+  end
+  target.position = target.path == p.path and p.headings[target.anchor] or 0
+  P.remember()
+  visit(p, target)
+end
+
+local function index_links(p, data)
+  p.headings, p.links, p.hits, p.selected = {}, {}, {}, nil
+  for _, h in ipairs(data.headings) do
+    p.headings[h[1]] = h[2] - 1 + math.max(0, h[3] - 24) / 612
+  end
+  for _, hit in ipairs(data.links) do
+    -- Each link is one keyboard stop and can have several clickable lines.
+    local last = p.hits[#p.hits]
+    if not last or last.id ~= hit.id then p.links[#p.links + 1] = hit end
+    if last and last.id == hit.id and last.page == hit.page
+      and math.abs(last.y - hit.y) < 2 and math.abs(hit.x - last.x - last.width) < 12 then
+      last.width = hit.x + hit.width - last.x
+    else
+      p.hits[#p.hits + 1] = hit
+    end
+  end
+end
+
+-- Neovim reports the buffer line but the source lines are empty. Use the
+-- actual window column, accounting for the page margin and inter-page gap.
+local function hit_at(p, mouse)
+  if not p.count or mouse.winid ~= api.nvim_get_current_win() or mouse.line < 1 then return end
+  local row = (mouse.line - 1) % p.stride
+  local col = mouse.wincol - 1 - p.margin
+  if row == p.stride - 1 or col < 0 or col >= p.width then return end
+  local page = page_at(p, mouse.line)
+  local dx, dy = 432 / p.width, 612 / p.height
+  local x, y = (col + 0.5) * dx, (row + 0.5) * dy
+  local best, distance
+  for _, hit in ipairs(p.hits) do
+    if hit.page == page then
+      local horizontal = math.max(hit.x - x, x - hit.x - hit.width, 0)
+      local vertical = math.abs(y - hit.y - hit.height / 2)
+      if horizontal <= dx / 2 and vertical <= (dy + hit.height) / 2 then
+        local d = horizontal + vertical
+        if not distance or d < distance then best, distance = hit, d end
+      end
+    end
+  end
+  return best
+end
+
+local function select_link(p, step)
+  if not p.links or #p.links == 0 then return end
+  p.motion = nil
+  local index = p.selected
+  if not index then
+    index = 0
+    for i, hit in ipairs(p.links) do
+      if hit.page - 1 + hit.y / 612 < position(p) then index = i end
+    end
+    if step < 0 then index = index + 1 end
+  end
+  index = (index - 1 + step) % #p.links + 1
+  local hit = p.links[index]
+  local line = 1 + (hit.page - 1) * p.stride + math.floor(hit.y * p.height / 612)
+  if line < fn.line('w0') or line > fn.line('w$') then seek(p, line - 3) end
+  api.nvim_win_set_cursor(0, { line, 0 })
+  p.selected = index
+  vim.cmd('redrawstatus')
+end
+
+-- A burst of wheel events updates a single target. Reverse immediately on a
+-- direction change. Never leave an animation running over a new document.
+local function scroll(p, delta)
+  if not p.count then return end
+  p.selected = nil
+  local top = fn.line('w0')
+  local limit = math.max(1, p.count * p.stride - api.nvim_win_get_height(0) + 1)
+  local motion = p.motion or { target = top }
+  if (motion.target - top) * delta < 0 then motion.target = top end
+  motion.target = math.min(limit, math.max(1, motion.target + delta))
+  if p.motion then return end
+  p.motion = motion
+  local function step()
+    if not current(p) or p.motion ~= motion then return end
+    local remaining = motion.target - fn.line('w0')
+    if remaining == 0 then p.motion = nil; return end
+    local amount = math.ceil(math.abs(remaining) / 4)
+    local before = fn.line('w0')
+    seek(p, before + (remaining > 0 and amount or -amount))
+    if before == fn.line('w0') or fn.line('w0') == motion.target then
+      p.motion = nil
+    else
+      vim.defer_fn(step, 12)
+    end
+  end
+  step()
+end
+
 local function layout(p, count)
-  local cursor = fn.line('.')
-  local position = p.count and (cursor - 1) / p.stride or (vim.b[p.source].orri_position or 0)
-  if position >= count then position = count - 1 end
+  local start = position(p)
+  if p.anchor then
+    start = p.headings[p.anchor] or 0
+    if not p.headings[p.anchor] then vim.notify('Missing heading #' .. p.anchor, vim.log.levels.WARN) end
+    p.anchor = nil
+  end
+  if start >= count then start = count - 1 end
   clear(p)
   local width = api.nvim_win_get_width(0)
   p.width = math.max(1, math.min(width - 2, #marks))
   p.margin = math.floor((width - p.width) / 2)
   -- 432 × 612 pt paper, in terminal cells. Kitty preserves the aspect ratio.
-  local height = math.min(#marks, math.ceil(p.width * (612 / 432) * p.aspect))
+  p.height = math.min(#marks, p.width * (612 / 432) * p.aspect)
+  local height = math.ceil(p.height)
   p.count, p.stride, p.grid = count, height + 1, {}
   for row = 1, height do
     local cells = {}
@@ -179,7 +351,7 @@ local function layout(p, count)
   vim.bo[p.buf].modifiable = true
   api.nvim_buf_set_lines(p.buf, 0, -1, false, lines)
   vim.bo[p.buf].modifiable = false
-  api.nvim_win_set_cursor(0, { math.min(#lines, 1 + math.floor(position * p.stride)), 0 })
+  jump(p, start)
   vim.cmd('redraw')
   visible(p)
 end
@@ -189,7 +361,9 @@ local function refresh(p)
   if p.busy then p.again = true; return end
   p.busy = true
   local pdf = fn.tempname() .. '.pdf'
-  local function done(result, count)
+  vim.system({ program, 'preview', p.path, pdf }, { timeout = 95000 }, vim.schedule_wrap(function(result)
+    local ok, data = pcall(vim.json.decode, result.stdout or '')
+    local count = ok and data.pages
     if not current(p) then fn.delete(pdf); return end
     p.busy = false
     if p.again then
@@ -202,14 +376,9 @@ local function refresh(p)
     else
       if p.pdf then fn.delete(p.pdf) end
       p.pdf = pdf
+      index_links(p, data)
       layout(p, count)
     end
-  end
-  vim.system({ program, 'pdf', p.path, pdf }, { timeout = 65000 }, vim.schedule_wrap(function(result)
-    if not current(p) or result.code ~= 0 then return done(result) end
-    vim.system({ 'pdfinfo', pdf }, { env = { LC_ALL = 'C' }, timeout = 5000 }, vim.schedule_wrap(function(info)
-      done(info, tonumber((info.stdout or ''):match('Pages:%s+(%d+)')))
-    end))
   end))
 end
 
@@ -228,7 +397,7 @@ local function aspect()
   return 0.5
 end
 
-function P.read()
+function P.read(target)
   local source = api.nvim_get_current_buf()
   if active or vim.bo[source].filetype ~= 'markdown' then return end
   if vim.bo[source].modified then
@@ -236,6 +405,7 @@ function P.read()
   end
   local p = {
     source = source, path = api.nvim_buf_get_name(source), pages = {}, aspect = aspect(),
+    anchor = target and target.anchor, start = target and target.position or vim.b[source].orri_position,
     buf = api.nvim_create_buf(false, true),
   }
   vim.b[source].orri_warning = nil
@@ -252,9 +422,29 @@ function P.read()
   map('i', function() P.edit(); vim.cmd.startinsert() end)
   map('q', '<Cmd>confirm qall<CR>')
   map('r', function() refresh(p) end)
-  map('j', '<C-e>')
-  map('k', '<C-y>')
-  map('<Space>', '<C-f>')
+  for _, key in ipairs({ 'j', '<Down>', '<ScrollWheelDown>' }) do
+    map(key, function() scroll(p, key == '<ScrollWheelDown>' and 2 or vim.v.count1) end)
+  end
+  for _, key in ipairs({ 'k', '<Up>', '<ScrollWheelUp>' }) do
+    map(key, function() scroll(p, key == '<ScrollWheelUp>' and -2 or -vim.v.count1) end)
+  end
+  for key, amount in pairs({ ['<Space>'] = 1, ['<PageDown>'] = 1, ['<PageUp>'] = -1,
+      ['<C-d>'] = 0.5, ['<C-u>'] = -0.5 }) do
+    map(key, function() scroll(p, math.floor((api.nvim_win_get_height(0) - 2) * amount)) end)
+  end
+  map('gg', function() if p.count then jump(p, 0) end end)
+  map('G', function() if p.count then jump(p, p.count) end end)
+  map(']l', function() select_link(p, 1) end)
+  map('[l', function() select_link(p, -1) end)
+  map('<CR>', function()
+    if p.selected then follow(p, p.links[p.selected].dest) else select_link(p, 1) end
+  end)
+  vim.keymap.set('n', '<LeftMouse>', function()
+    local hit = hit_at(p, fn.getmousepos())
+    if not hit then return '<LeftMouse>' end
+    vim.schedule(function() if current(p) then follow(p, hit.dest) end end)
+    return '<Ignore>'
+  end, { buffer = p.buf, expr = true, silent = true })
   map('g?', function() P.edit(); Orri.help() end)
   map('p', function()
     if p.exporting then return end
@@ -277,6 +467,12 @@ function P.read()
   end)
   for _, key in ipairs({ '<Tab>', '<Right>' }) do map(key, function() Orri.cycle(1) end) end
   for _, key in ipairs({ '<S-Tab>', '<Left>' }) do map(key, function() Orri.cycle(-1) end) end
+  for _, key in ipairs({ '<BS>', '<M-Left>', '<C-o>' }) do
+    map(key, function() travel(p, back, forward) end)
+  end
+  for _, key in ipairs({ '<M-Right>', '<C-i>' }) do
+    map(key, function() travel(p, forward, back) end)
+  end
   api.nvim_create_autocmd({ 'WinScrolled', 'CursorMoved' }, {
     buffer = p.buf, callback = function() visible(p) end,
   })

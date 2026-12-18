@@ -141,6 +141,15 @@ fn assets(dir: &Path, root: &Path) -> Result<()> {
 
 pub(crate) fn export(doc: &Doc, output: Option<PathBuf>) -> Result<PathBuf> {
     let dest = output.unwrap_or_else(|| doc.path().with_extension("pdf"));
+    compile(doc, &dest, false)?;
+    Ok(dest)
+}
+
+pub(crate) fn preview(doc: &Doc, dest: &Path) -> Result<Vec<u8>> {
+    compile(doc, dest, true)
+}
+
+fn compile(doc: &Doc, dest: &Path, reader: bool) -> Result<Vec<u8>> {
     ensure!(
         dest.extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("pdf")),
@@ -160,13 +169,32 @@ pub(crate) fn export(doc: &Doc, output: Option<PathBuf>) -> Result<PathBuf> {
     } else {
         fs::write(project.join("assets.json"), "{}")?;
     }
-    typst(project, &["compile", "paper.typ", "document.pdf"])?;
+    let mut args = vec!["compile", "paper.typ", "document.pdf"];
+    if reader {
+        args.extend(["--input", "reader=yes"]);
+    }
+    typst(project, &args)?;
+    let navigation = if reader {
+        typst(
+            project,
+            &[
+                "eval",
+                include_str!("navigation.typ"),
+                "--in",
+                "paper.typ",
+                "--input",
+                "reader=yes",
+            ],
+        )?
+    } else {
+        Vec::new()
+    };
     let mut draft = NamedTempFile::new_in(dest.parent().context("Missing output directory")?)?;
     draft.write_all(&read(&project.join("document.pdf"), 128 * 1024 * 1024)?)?;
     draft
-        .persist_noclobber(&dest)
+        .persist_noclobber(dest)
         .with_context(|| format!("Cannot write {}", dest.display()))?;
-    Ok(dest)
+    Ok(navigation)
 }
 
 #[cfg(test)]

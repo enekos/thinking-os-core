@@ -5,7 +5,7 @@ mod nvim;
 mod paper;
 mod rex;
 
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -28,8 +28,9 @@ where it was and reuses the same pane for later documents. Pass --block ID
 to anchor another pane. The view follows changes on disk.
 
 Inside Rex, install Typst 0.15+ and Poppler for typeset pages, Mermaid
-diagrams and math. Press e to edit, Esc to save and read, p to save a PDF
-or q to close. --line N opens the editor at that line.
+diagrams and math. Click links or select with ]l / [l and press Enter.
+Alt-Left and Alt-Right go back and forward. Press e to edit, Esc to save
+and read, p to save a PDF or q to close. --line N opens the editor.
 
 Set ORRI_VIEW=edit for the original editor or ORRI_CONFIG=user for your
 own Neovim configuration. Press g? for the keys.";
@@ -40,6 +41,7 @@ enum Cmd {
     Version,
     Demo,
     Pdf(String, Option<PathBuf>),
+    Preview(String, PathBuf),
     Here(Target),
     Open(Target),
     Pane(Target),
@@ -80,6 +82,10 @@ fn parse(args: &[String]) -> Result<Cmd> {
         "-h" | "--help" | "help" => Cmd::Help,
         "-V" | "--version" => Cmd::Version,
         "demo" => Cmd::Demo,
+        "preview" => match rest {
+            [file, dest] => Cmd::Preview(file.clone(), dest.into()),
+            _ => bail!("Expected Markdown and preview paths"),
+        },
         "pdf" => match rest {
             [file] => Cmd::Pdf(file.clone(), None),
             [file, dest] => Cmd::Pdf(file.clone(), Some(dest.into())),
@@ -117,6 +123,10 @@ fn run(args: &[String]) -> Result<()> {
     match parse(args)? {
         Cmd::Help => println!("{HELP}"),
         Cmd::Version => println!("orri {}", env!("CARGO_PKG_VERSION")),
+        Cmd::Preview(file, dest) => {
+            let navigation = paper::preview(&Doc::new(&file, None)?, &dest)?;
+            std::io::stdout().write_all(&navigation)?;
+        }
         Cmd::Pdf(file, dest) => {
             let path = paper::export(&Doc::new(&file, None)?, dest)?;
             println!("{}", path.display());

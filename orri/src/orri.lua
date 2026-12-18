@@ -18,7 +18,7 @@ local state = {}
 local paper
 if not own_config and vim.env.ORRI_PAPER_LUA and vim.env.ORRI_READER and vim.base64
   and vim.env.ORRI_VIEW ~= 'edit' and fn.executable('typst') == 1
-  and fn.executable('pdfinfo') == 1 and fn.executable('pdftoppm') == 1 then
+  and fn.executable('pdftoppm') == 1 then
   paper = dofile(vim.env.ORRI_PAPER_LUA)
 end
 
@@ -478,7 +478,10 @@ end
 
 --- Show `path` in this Neovim. Called by `orri open` over the server socket.
 function M.open(path, line)
-  if paper then paper.edit() end
+  if paper then
+    if path ~= api.nvim_buf_get_name(source()) then paper.remember() end
+    paper.edit()
+  end
   if api.nvim_get_mode().mode:sub(1, 1) ~= 'n' then
     vim.cmd('stopinsert')
     api.nvim_feedkeys(api.nvim_replace_termcodes('<C-\\><C-n>', true, false, true), 'n', false)
@@ -511,7 +514,7 @@ local function link_at_cursor()
   local col = api.nvim_win_get_cursor(0)[2] + 1
   for from, target, to in line:gmatch('()%[%[([^%]]+)%]%]()') do
     if col >= from and col < to then
-      return { wiki = target:match('^[^|#]+') }
+      return { dest = 'orri-wiki:' .. vim.trim(target:match('^[^|]*')) }
     end
   end
   for from, dest, to in line:gmatch('()%b[]%(([^%)%s]+)[^%)]*%)()') do
@@ -527,47 +530,72 @@ local function link_at_cursor()
   return nil
 end
 
-local function follow(link)
-  local here = fn.expand('%:p:h')
-  if link.wiki then
-    local root, name = wiki_root(here), vim.trim(link.wiki) .. '.md'
-    for _, pattern in ipairs({ name, '*/' .. name, '*/*/' .. name }) do
-      local hit = fn.globpath(root, pattern, false, true)[1]
-      if hit then
-        vim.cmd.edit(fn.fnameescape(hit))
-        return
-      end
-    end
-    vim.notify('No page named ' .. name .. ' under ' .. root, vim.log.levels.WARN)
+local function decode(s)
+  return (s:gsub('%%(%x%x)', function(hex) return string.char(tonumber(hex, 16)) end))
+end
+
+-- Resolve from the Markdown document even when the current buffer is a
+-- rendered page. Local navigation never passes a destination to a shell.
+function M.resolve(doc, dest)
+  if type(dest) ~= 'string' or dest:find('%c') then return end
+  local scheme = (dest:match('^(%a[%w+.%-]*):') or ''):lower()
+  if scheme == 'https' or scheme == 'http' or scheme == 'mailto' then
+    vim.ui.open(dest)
     return
   end
-  local dest = link.dest
-  if dest:match('^%a[%w+.%-]*:') then
-    vim.ui.open(dest)
-  elseif dest:sub(1, 1) == '#' then
+  local wiki = scheme == 'orri-wiki'
+  if scheme ~= '' and not wiki then return nil, 'Unsupported link scheme' end
+  if wiki then dest = dest:sub(11) end
+  local name, fragment = dest:match('^([^#]*)#?(.*)$')
+  name, fragment = decode(name), decode(fragment)
+  if name:find('%c') or fragment:find('%c') then return nil, 'Invalid link' end
+  local dir, path = vim.fs.dirname(doc), doc
+  if name ~= '' then
+    if wiki then
+      name = vim.trim(name)
+      if not name:lower():match('%.md$') then name = name .. '.md' end
+      if name:find('[*?%[%]{}`$\\]') then return nil, 'Invalid wiki link' end
+      local root = wiki_root(dir)
+      path = uv.fs_realpath(dir .. '/' .. name)
+      for _, prefix in ipairs({ '', '*/', '*/*/' }) do
+        if path then break end
+        path = fn.globpath(root, prefix .. name, false, true)[1]
+      end
+    else
+      path = name:sub(1, 1) == '/' and name or dir .. '/' .. name
+    end
+    path = path and uv.fs_realpath(path)
+    local stat = path and uv.fs_stat(path)
+    if not stat or stat.type ~= 'file' then return nil, 'Missing ' .. name end
+    local ext = fn.fnamemodify(path, ':e'):lower()
+    if ext ~= 'md' and ext ~= 'markdown' and ext ~= 'mdx' then
+      if vim.tbl_contains({ 'pdf', 'png', 'jpg', 'jpeg', 'webp' }, ext) then
+        vim.ui.open(path)
+        return
+      end
+      return nil, 'Unsupported file type'
+    end
+  end
+  if wiki then fragment = vim.trim(fragment):gsub('%s+', '-') end
+  return { path = path, anchor = fragment ~= '' and fn.tolower(fragment) or nil }
+end
+
+local function follow(link)
+  local doc = api.nvim_buf_get_name(0)
+  local target, err = M.resolve(doc, link.dest)
+  if err then vim.notify(err, vim.log.levels.WARN) end
+  if not target then return end
+  if target.path ~= doc then vim.cmd.edit(fn.fnameescape(target.path)) end
+  if target.anchor then
     for lnum, text in ipairs(api.nvim_buf_get_lines(0, 0, -1, false)) do
       local title = text:match('^#+%s+(.-)%s*$')
-      if title and slug(title) == dest:sub(2):lower() then
+      if title and slug(title) == slug(target.anchor) then
         vim.cmd("normal! m'")
         api.nvim_win_set_cursor(0, { lnum, 0 })
         return
       end
     end
-    vim.notify('No heading ' .. dest, vim.log.levels.WARN)
-  else
-    local path = dest:gsub('#.*$', ''):gsub('%%(%x%x)', function(hex)
-      return string.char(tonumber(hex, 16))
-    end)
-    if path:sub(1, 1) ~= '/' then
-      path = here .. '/' .. path
-    end
-    if not uv.fs_stat(path) then
-      vim.notify('Missing ' .. path, vim.log.levels.WARN)
-    elseif path:match('%.md$') or path:match('%.markdown$') then
-      vim.cmd.edit(fn.fnameescape(path))
-    else
-      vim.ui.open(path)
-    end
+    vim.notify('No heading #' .. target.anchor, vim.log.levels.WARN)
   end
 end
 
@@ -605,7 +633,7 @@ end
 --- Jump to a document from its tab. Also the tab bar's click handler.
 function M.pick(buf)
   if api.nvim_buf_is_valid(buf) and buf ~= source() then
-    if paper then paper.edit() end
+    if paper then paper.remember(); paper.edit() end
     api.nvim_set_current_buf(buf)
     read_page()
   end
@@ -672,6 +700,8 @@ function M.help()
       '  j k Space  scroll down, up or one screen',
       '  p          save PDF beside the Markdown',
       '  r          refresh the typeset view',
+      '  Click      follow a link, or use ]l / [l and Enter',
+      '  Alt ← / →  back / forward (also Ctrl-o / Ctrl-i)',
       '',
     })
   end
@@ -853,6 +883,8 @@ local function keys(buf)
       M.cycle(-1)
     end, 'Previous document')
   end
+  map('n', '<M-Left>', '<C-o>', 'Jump back')
+  map('n', '<M-Right>', '<C-i>', 'Jump forward')
   map('n', '<BS>', '<Cmd>silent! buffer #<CR>', 'Previous document')
   map({ 'n', 'i' }, '<C-s>', '<Cmd>silent update<CR>', 'Save')
   map('n', 'g?', M.help, 'Keys')

@@ -10,6 +10,7 @@
   width: 432pt, height: 612pt, margin: (x: 36pt, top: 36pt, bottom: 46pt),
   fill: white,
   footer: context {
+    [#metadata(none)<orri-count>]
     set text(size: 9pt, fill: muted)
     line(length: 100%, stroke: rule)
     v(4pt)
@@ -82,4 +83,31 @@
   math: mitex, task-list-marker: done => if done { [☑] } else { [☐] },
   scope: (raw: code, image: picture, link: hyperlink),
 )
+// Keep literal examples in code and Mermaid sources untouched.
+#let code-font(font) = lower(mono.first()) in font
+#show regex("\\[\\[([^\\]\\n]+)\\]\\]"): it => context {
+  if code-font(text.font) { return it }
+  let parts = it.text.slice(2, -2).split("|")
+  let target = parts.first().trim()
+  if target == "" { return it }
+  let caption = text(parts.last().trim())
+  if "reader" in sys.inputs { link("orri-wiki:" + target, caption) }
+  else { text(fill: accent, caption) }
+}
+#show regex("https?://[^\\s)<>\\]]*[a-zA-Z0-9/]"): it => context {
+  if code-font(text.font) { return it }
+  link(it.text, it)
+}
+#show link: it => {
+  if "reader" not in sys.inputs { return underline(it) }
+  counter("orri-link").step()
+  let dest = if type(it.dest) == label { "#" + str(it.dest) } else { it.dest }
+  // An inline box keeps its marker and text together at a line break.
+  show regex("[^\\s/.-]+[./-]*|[./-]+"): run => context {
+    let size = measure(run)
+    let hit = (dest: dest, width: size.width.pt(), height: size.height.pt())
+    box([#metadata(hit)<orri-hit>#run])
+  }
+  underline(it)
+}
 #body
