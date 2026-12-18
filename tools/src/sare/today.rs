@@ -165,12 +165,21 @@ pub fn collect(paths: &Paths) -> Value {
             warnings.push(format!("{reason} (stale or unavailable)"));
         }
     }
+    let mut approvals =
+        crate::watch::store::runs::approval::pending(&paths.root).unwrap_or_else(|e| {
+            warnings.push(format!("cannot read approval requests: {e}"));
+            Vec::new()
+        });
+    if approvals.len() > 20 {
+        warnings.push("approval requests truncated, see zaindu approvals".into());
+        approvals.truncate(20);
+    }
     let freshness: serde_json::Map<String, Value> = super::fuse::SOURCES
         .into_iter()
         .map(|name| (name.to_string(), json!(stamps.get(name))))
         .collect();
     json!({"collected_at": crate::clock::stamp(), "root": paths.root,
-        "publication": publication, "source_freshness": freshness, "github_scopes": scopes, "views": views, "active_projects": projects,
+        "approvals": approvals, "publication": publication, "source_freshness": freshness, "github_scopes": scopes, "views": views, "active_projects": projects,
         "git": git, "proposals": proposals, "proposals_truncated": proposals_truncated, "proposal_window": "latest 30 proposal dates, at most 100 open items",
         "last_log_entries_newest_first": entries, "log_error": log.get("error"),
         "latest_briefing": latest, "warnings": warnings,

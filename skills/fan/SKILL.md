@@ -61,3 +61,10 @@ before launching it. Record `sare run complete ID TASK ATTEMPT` only after
 checking its artifact, or `sare run fail ID TASK ATTEMPT` on failure.
 Inspect and reconcile running claims before `sare run resume ID`. Reuse
 validated results. The ledger never starts an agent or authorizes a push.
+
+For push, merge, publish, send, delete or deploy, declare an `action` with
+`kind`, exact `target` and string `args`. Include immutable revisions and
+declare relevant input files. Queue it with `sare run request ID TASK`.
+Leave decisions to the owner. Claim only after approval and verify the action
+returned by the claim against the external destination. Stop on any drift.
+Reconcile an interrupted operation before retrying.

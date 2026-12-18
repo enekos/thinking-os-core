@@ -120,3 +120,11 @@ and plain issue state changes appear in the database timeline only.
    null unless branch protection requires a review. Red is computed per check
    name (a name with a later `SUCCESS` is not failing) and approval is read off
    `latestReviews`. Both are covered by tests in `tools/src/watch/gh.rs`.
+
+## Action review
+
+`zaindu approvals` lists up to 100 open requests from local task runs.
+The owner can use `--approve TOKEN`, `--reject TOKEN`, or
+`--edit TOKEN --action FILE`. Edits replace the action and require a new
+decision. The CLI records decisions locally. The coordinator must claim
+the exact reviewed operation and reconcile uncertain external outcomes.
