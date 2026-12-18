@@ -3,6 +3,7 @@ pub mod model;
 pub mod ontology;
 pub mod page;
 pub mod store;
+pub(crate) mod version;
 
 pub use model::{EDGE_COLS, Edge, NODE_COLS, Node, Row, clean, get};
 pub use ontology::Ontology;

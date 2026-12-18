@@ -139,3 +139,13 @@ ontology is wrong — or that pages carry genuinely broken `[[links]]`.
   edges by hand. If that backlog grows past a few hundred, stage 4-6 gets an
   LLM pass — ontology in the prompt, span provenance on every triple, a 50-item
   hand check before anything is trusted. Not before.
+
+## Incremental builds
+
+Page projections are keyed by file contents, relative path, claims and ontology.
+Extraction updates freshness even when a source has the same content. A build
+reuses a publication when source versions, PR precedence, services and ontology
+match. Explicit `sare fuse` forces publication. Serving checks the output digest
+and revision plus the owner for work and UTC day for health and projects.
+`sare today` exposes pending fusion and stale briefing views under `publication`.
+Cache tables are local and created on the first write to an older graph.

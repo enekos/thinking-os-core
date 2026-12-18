@@ -43,7 +43,7 @@ pub struct Claims {
     pub services: Vec<Node>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 struct Claim {
     field: String,
     relation: String,
@@ -135,7 +135,14 @@ impl Claims {
 
     /// Assemble the inputs used by both the page and git extractors in memory.
     pub fn page(&self, paths: &Paths, path: &Path) -> Result<Front> {
-        let mut fm = super::frontmatter(path);
+        self.assemble(paths, path, super::frontmatter(path))
+    }
+
+    pub(crate) fn page_key(&self, page: &str, text: &str, ontology: &str) -> Result<String> {
+        super::version::fingerprint(("page-v1", page, text, self.pages.get(page), ontology))
+    }
+
+    pub(crate) fn assemble(&self, paths: &Paths, path: &Path, mut fm: Front) -> Result<Front> {
         if FIELDS.iter().any(|key| fm.get(key).is_some()) {
             return Err(format!(
                 "{} contains legacy relationships, run sare migrate first",

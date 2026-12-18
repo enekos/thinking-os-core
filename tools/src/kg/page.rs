@@ -66,6 +66,10 @@ pub fn frontmatter(path: &Path) -> Front {
             return Front { map: Mapping::new(), body: String::new(), block: String::new(), block_end: 0 };
         }
     };
+    parse(text)
+}
+
+pub(crate) fn parse(text: String) -> Front {
     let Some(m) = fm_re().captures(&text) else {
         return Front { map: Mapping::new(), body: text, block: String::new(), block_end: 0 };
     };

@@ -95,9 +95,20 @@ fn reduce_node(current: &mut Node, incoming: Node, observed: &str, previous: &st
 }
 
 pub fn fuse(paths: &Paths, ont: &Ontology) -> store::Result<Fused> {
+    publish(paths, ont, false)?.ok_or_else(|| "forced publication skipped".into())
+}
+
+pub fn publish(paths: &Paths, ont: &Ontology, reuse: bool) -> store::Result<Option<Fused>> {
     let services = kg::claims::Claims::load(paths)?.services;
     let mut db = store::writer(paths)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let inputs = kg::version::fusion_inputs(&tx, ont, &services)?;
+    if reuse
+        && let Some(previous) = kg::version::output(&tx, "fusion", &inputs)?
+        && store::revision(&tx).is_ok_and(|revision| revision == previous)
+    {
+        return Ok(None);
+    }
     let mut nodes: Ordered<Node> = Ordered::new();
     let mut edges: Ordered<Edge> = Ordered::new();
     let mut rejected: Vec<(Edge, String)> = Vec::new();
@@ -230,12 +241,13 @@ pub fn fuse(paths: &Paths, ont: &Ontology) -> store::Result<Fused> {
     }
 
     store::publish(&tx, nodes.values(), ok.values(), &rejected)?;
+    kg::version::record(&tx, "fusion", &inputs, &store::revision(&tx)?)?;
     tx.commit()?;
-    Ok(Fused {
+    Ok(Some(Fused {
         nodes,
         edges: ok,
         rejected,
-    })
+    }))
 }
 
 pub fn report(ont: &Ontology, fused: &Fused, strict: bool) -> i32 {
