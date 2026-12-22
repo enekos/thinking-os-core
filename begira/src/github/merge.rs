@@ -57,9 +57,15 @@ struct Pull {
     mergeable: String,
     merge_state_status: String,
     review_decision: Option<String>,
+    viewer_did_author: Option<bool>,
+    viewer_latest_review: Option<ViewerReview>,
     can_be_rebased: bool,
     base_ref: Option<Base>,
 }
+
+/// Only its presence matters.
+#[derive(Debug, Deserialize)]
+struct ViewerReview {}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,8 +103,96 @@ impl Info {
             .as_ref()
     }
 
-    pub(crate) fn approved(&self) -> bool {
-        self.pull_request.review_decision.as_deref() == Some("APPROVED")
+    pub(crate) fn decision(&self) -> Option<&str> {
+        self.pull_request.review_decision.as_deref()
+    }
+
+    pub(crate) fn viewer_is_author(&self) -> Option<bool> {
+        self.pull_request.viewer_did_author
+    }
+
+    pub(crate) fn viewer_reviewed(&self) -> bool {
+        self.pull_request.viewer_latest_review.is_some()
+    }
+
+    pub(crate) fn is_draft(&self) -> bool {
+        self.pull_request.is_draft || self.pull_request.merge_state_status == "DRAFT"
+    }
+
+    pub(crate) fn conflicting(&self) -> bool {
+        let pr = &self.pull_request;
+        pr.mergeable == "CONFLICTING" || pr.merge_state_status == "DIRTY"
+    }
+
+    /// States that stop a merge whatever the reviews and checks say.
+    pub(crate) fn obstacle(&self) -> Option<String> {
+        let pr = &self.pull_request;
+        if pr.is_in_merge_queue {
+            Some("Already in the merge queue".into())
+        } else if self.conflicting() {
+            Some("Resolve merge conflicts".into())
+        } else if pr.merge_state_status == "BEHIND" {
+            Some(format!("Update branch from {}", pr.base_ref_name))
+        } else {
+            None
+        }
+    }
+
+    /// Reviews, reported checks and threads that a branch rule waits for.
+    fn unmet(&self, checks: &[Check], open_threads: bool) -> Vec<String> {
+        let mut reasons = Vec::new();
+        match self.decision() {
+            Some("REVIEW_REQUIRED") => reasons.push("Approval required".to_owned()),
+            Some("CHANGES_REQUESTED") => reasons.push("Changes requested".to_owned()),
+            _ => {}
+        }
+        for check in checks.iter().filter(|c| c.required) {
+            let why = match check.state {
+                State::Passed | State::Skipped | State::Neutral => continue,
+                State::Failed => "failed",
+                State::Cancelled => "cancelled",
+                State::Unknown => "unknown",
+                _ => "pending",
+            };
+            reasons.push(format!("Required check {why} · {}", check.name));
+            break;
+        }
+        if open_threads
+            && self
+                .rule()
+                .is_some_and(|r| r.requires_conversation_resolution)
+        {
+            reasons.push("Resolve open threads".into());
+        }
+        reasons
+    }
+
+    /// Repository rules and permissions that no review, check or thread shows.
+    pub(crate) fn policy(&self, checks: &[Check], open_threads: bool) -> Vec<String> {
+        let pr = &self.pull_request;
+        let mut reasons = Vec::new();
+        if pr.merge_state_status == "BLOCKED" {
+            if let Some(required) = self
+                .rule()
+                .and_then(|r| r.required_status_check_contexts.as_ref())
+                && let Some(missing) = required
+                    .iter()
+                    .find(|name| !checks.iter().any(|c| &c.name == *name))
+            {
+                reasons.push(format!("Waiting for required check · {missing}"));
+            } else if self.unmet(checks, open_threads).is_empty() {
+                reasons.push("Branch rules unmet · o view on GitHub".into());
+            }
+        }
+        match self.viewer_permission.as_deref() {
+            Some("ADMIN" | "MAINTAIN" | "WRITE") => {}
+            Some(_) => reasons.push("Write access required".into()),
+            None => reasons.push("Cannot verify write access".into()),
+        }
+        if pr.is_merge_queue_enabled {
+            reasons.push("Use the merge queue on GitHub".into());
+        }
+        reasons
     }
 
     pub(crate) fn methods(&self) -> Vec<Method> {
@@ -130,7 +224,7 @@ impl Info {
         if pr.state == "CLOSED" {
             return Closed;
         }
-        if pr.is_draft || pr.merge_state_status == "DRAFT" {
+        if self.is_draft() {
             return Blocked("Draft · mark ready for review".into());
         }
         if pr.state != "OPEN"
@@ -143,61 +237,11 @@ impl Info {
         {
             return Unknown("Head or base changed · r refresh".into());
         }
-        if pr.is_in_merge_queue {
-            return Blocked("Already in the merge queue".into());
+        if let Some(obstacle) = self.obstacle() {
+            return Blocked(obstacle);
         }
-        if pr.mergeable == "CONFLICTING" || pr.merge_state_status == "DIRTY" {
-            return Blocked("Resolve merge conflicts".into());
-        }
-        if pr.merge_state_status == "BEHIND" {
-            return Blocked(format!("Update branch from {}", pr.base_ref_name));
-        }
-        let mut reasons = Vec::new();
-        match pr.review_decision.as_deref() {
-            Some("REVIEW_REQUIRED") => reasons.push("Approval required".to_owned()),
-            Some("CHANGES_REQUESTED") => reasons.push("Changes requested".to_owned()),
-            _ => {}
-        }
-        for check in checks.iter().filter(|c| c.required) {
-            let why = match check.state {
-                State::Passed | State::Skipped | State::Neutral => continue,
-                State::Failed => "failed",
-                State::Cancelled => "cancelled",
-                State::Unknown => "unknown",
-                _ => "pending",
-            };
-            reasons.push(format!("Required check {why} · {}", check.name));
-            break;
-        }
-        if open_threads
-            && self
-                .rule()
-                .is_some_and(|r| r.requires_conversation_resolution)
-        {
-            reasons.push("Resolve open threads".into());
-        }
-        if pr.merge_state_status == "BLOCKED" {
-            if let Some(required) = self
-                .rule()
-                .and_then(|r| r.required_status_check_contexts.as_ref())
-                && let Some(missing) = required
-                    .iter()
-                    .find(|name| !checks.iter().any(|c| &c.name == *name))
-            {
-                reasons.push(format!("Waiting for required check · {missing}"));
-            }
-            if reasons.is_empty() {
-                reasons.push("Branch rules unmet · o view on GitHub".into());
-            }
-        }
-        match self.viewer_permission.as_deref() {
-            Some("ADMIN" | "MAINTAIN" | "WRITE") => {}
-            Some(_) => reasons.push("Write access required".into()),
-            None => reasons.push("Cannot verify write access".into()),
-        }
-        if pr.is_merge_queue_enabled {
-            reasons.push("Use the merge queue on GitHub".into());
-        }
+        let mut reasons = self.unmet(checks, open_threads);
+        reasons.extend(self.policy(checks, open_threads));
         if !reasons.is_empty() {
             return Blocked(reasons.join(" · "));
         }

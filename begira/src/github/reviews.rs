@@ -14,6 +14,7 @@ const QUERY: &str = r#"query Reviews($owner:String!, $repo:String!, $number:Int!
           id isResolved viewerCanResolve viewerCanUnresolve
           isOutdated subjectType path diffSide startLine line originalLine
           resolvedBy { login }
+          origin: comments(first:1) { nodes { diffHunk } }
           comments(first:100) { totalCount nodes { id author { login } body state createdAt publishedAt } }
         }
       }
@@ -83,6 +84,39 @@ pub(crate) struct Thread {
     pub(crate) start_line: Option<u64>,
     pub(crate) original_line: Option<u64>,
     pub(crate) comments: Connection<Comment>,
+    #[serde(default)]
+    origin: Origin,
+}
+
+/// The code a thread was opened on, which a later push may have replaced.
+#[derive(Debug, Default, Deserialize)]
+struct Origin {
+    nodes: Vec<Hunk>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Hunk {
+    diff_hunk: String,
+}
+
+/// GitHub leaves a thread unresolved after a push changes its lines. That
+/// needs a different response from a comment on code that is still there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Standing {
+    Open,
+    Outdated,
+    Resolved,
+}
+
+impl Standing {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Open => "● Open",
+            Self::Outdated => "◌ Outdated",
+            Self::Resolved => "✓ Resolved",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -187,6 +221,28 @@ impl Comment {
 }
 
 impl Thread {
+    pub(crate) fn standing(&self) -> Standing {
+        match (self.is_resolved, self.is_outdated) {
+            (true, _) => Standing::Resolved,
+            (false, true) => Standing::Outdated,
+            (false, false) => Standing::Open,
+        }
+    }
+
+    /// The last lines of the original hunk end at the commented line.
+    pub(crate) fn excerpt(&self, lines: usize) -> Vec<&str> {
+        let hunk = self.origin.nodes.first().map(|h| h.diff_hunk.as_str());
+        let mut tail = hunk
+            .unwrap_or_default()
+            .lines()
+            .rev()
+            .take_while(|line| !line.starts_with("@@ "))
+            .take(lines)
+            .collect::<Vec<_>>();
+        tail.reverse();
+        tail
+    }
+
     pub(crate) fn action(&self) -> Option<ThreadAction> {
         match self.is_resolved {
             false if self.viewer_can_resolve => Some(ThreadAction::Resolve),

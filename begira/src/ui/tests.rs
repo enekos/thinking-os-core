@@ -127,8 +127,8 @@ fn review_bodies_expand_without_affecting_unresolved_navigation() -> Result<()> 
     let mut app = demo()?;
     app.data.bodies = review_body()?;
     let page = render(&mut app, 90, 60)?;
-    assert!(page.contains("2 unresolved") && page.contains("1 resolved"));
-    assert!(page.contains("1 PR review") && page.contains("Review summary"));
+    assert!(page.contains("2 unresolved"));
+    assert!(page.contains("◆ 1 review") && page.contains("Review summary"));
     assert!(page.contains("c to open full review") && !page.contains("final point"));
     press(&mut app, KeyCode::Char('c'))?;
     let list = render(&mut app, 70, 13)?;
@@ -144,11 +144,11 @@ fn review_bodies_expand_without_affecting_unresolved_navigation() -> Result<()> 
     press(&mut app, KeyCode::Enter)?;
     let full = render(&mut app, 70, 18)?;
     assert!(
-        full.contains("›┌ @alex  Commented") && full.contains("final point"),
+        full.contains("›▎ @alex  Commented") && full.contains("final point"),
         "{full}"
     );
     press(&mut app, KeyCode::Char('u'))?;
-    assert!(render(&mut app, 60, 12)?.contains("›┌ ● Unresolved"));
+    assert!(render(&mut app, 60, 12)?.contains("›▎ ● Unresolved"));
     Ok(())
 }
 
@@ -165,7 +165,7 @@ fn incoming_review_link_focuses_an_existing_pull_after_reflow() -> Result<()> {
     for width in [65, 36] {
         let view = render(&mut app, width, 18)?;
         assert!(
-            view.contains("›┌ @alex") && view.contains("final point"),
+            view.contains("›▎ @alex") && view.contains("final point"),
             "{view}"
         );
     }
@@ -214,8 +214,7 @@ fn threads_anchor_to_the_correct_side_and_keep_replies() -> Result<()> {
         positions.windows(2).all(|p| p.first() < p.last()),
         "{screen}"
     );
-    assert!(screen.contains("2 unresolved") && screen.contains("1 resolved"));
-    assert!(!screen.contains("Thanks for replacing"));
+    assert!(screen.contains("2 unresolved") && screen.contains("Resolved  −27  @soren"));
     press(&mut app, KeyCode::Char('c'))?;
     let list = render(&mut app, 76, 15)?;
     assert!(list.contains("@devon") && list.contains("CodeRabbit") && list.contains("↳ 1"));
@@ -238,7 +237,7 @@ fn unresolved_navigation_skips_resolved_and_wraps() -> Result<()> {
         press(&mut app, KeyCode::Char(key))?;
         let view = render(&mut app, 55, 14)?;
         assert!(
-            view.contains(who) && view.contains("›┌ ● Unresolved"),
+            view.contains(who) && view.contains("›▎ ● Unresolved"),
             "{view}"
         );
     }
@@ -255,14 +254,12 @@ fn outdated_threads_never_attach_to_reused_line_numbers() -> Result<()> {
         t.line = None;
     }
     let view = render(&mut app, 75, 70)?;
-    assert!(view.contains("2 unresolved"));
+    assert!(view.contains("● 1 unresolved  ◌ 1 outdated"));
     let (diff, detached) = view
-        .split_once("Outside the current diff")
+        .split_once("Outdated threads")
         .context("missing section")?;
     assert!(!diff.contains("@devon"));
-    assert!(
-        detached.contains("Outdated") && detached.contains("L27") && detached.contains("@devon")
-    );
+    assert!(detached.contains("◌ Outdated  src/cache.rs  was L27") && detached.contains("@devon"));
     press(&mut app, KeyCode::Char('c'))?;
     let view = render(&mut app, 75, 12)?;
     assert!(view.contains("› ● Open CodeRabbit"));
@@ -310,7 +307,7 @@ fn label_autocomplete_needs_explicit_confirmation_and_preserves_labels() -> Resu
 #[test]
 fn ci_states_and_errors_are_distinguishable_from_no_runs() -> Result<()> {
     let mut app = demo()?;
-    assert!(render(&mut app, 70, 12)?.contains("CI ◉ Running 2/4"));
+    assert!(render(&mut app, 70, 12)?.contains("CI 2/4"));
     press(&mut app, KeyCode::Char('i'))?;
     let view = render(&mut app, 70, 12)?;
     assert!(view.contains("Queued") && view.contains("macOS") && view.contains("Passed"));
@@ -319,17 +316,17 @@ fn ci_states_and_errors_are_distinguishable_from_no_runs() -> Result<()> {
     {
         check.state = checks::State::Failed;
     }
-    assert!(render(&mut app, 70, 12)?.contains("CI ✕ 1 failed"));
+    assert!(render(&mut app, 70, 12)?.contains("✕ CI 1 failed"));
     app.data.checks = Load::Error("Access denied".into());
     let view = render(&mut app, 70, 12)?;
-    assert!(view.contains("CI unavailable") && !view.contains("No runs"));
+    assert!(view.contains("CI unavailable") && !view.contains("No CI runs"));
     app.data.checks = demo()?.data.checks;
     if let Load::Ready(report) = &mut app.data.checks {
         report.checks.clear();
     }
     app.data.reviews = Load::Error("Reviews failed".into());
-    let view = render(&mut app, 70, 12)?;
-    assert!(view.contains("No runs") && view.contains("Reviews unavailable"));
+    let view = render(&mut app, 80, 12)?;
+    assert!(view.contains("No CI runs") && view.contains("Threads unavailable"));
     Ok(())
 }
 
@@ -663,7 +660,7 @@ fn mouse_opens_the_visible_file_review_diagram_and_check() -> Result<()> {
     assert!(source.contains("flowchart LR"));
     click_text(&mut app, &source, "Esc back")?;
     let screen = render(&mut app, 82, 14)?;
-    click_text(&mut app, &screen, "CI ◉ Running")?;
+    click_text(&mut app, &screen, "CI 2/4")?;
     let checks = render(&mut app, 48, 9)?;
     assert!(checks.contains("Queued"));
     click_text(&mut app, &checks, "Esc back")?;
@@ -679,7 +676,7 @@ fn mouse_opens_the_visible_file_review_diagram_and_check() -> Result<()> {
     click_text(&mut app, &list, "Thanks for replacing")?;
     let inline = render(&mut app, 72, 14)?;
     assert!(
-        inline.contains("›┌ ✓ Resolved") && inline.contains("@soren"),
+        inline.contains("›▎ ✓ Resolved") && inline.contains("@soren"),
         "{inline}"
     );
     Ok(())
@@ -712,9 +709,7 @@ fn click_resolve_requires_confirmation_then_updates_counts_and_navigation() -> R
     click_text(&mut app, &confirm, "y Resolve")?;
     let resolved = render(&mut app, 76, 18)?;
     assert!(
-        resolved.contains("1 unresolved")
-            && resolved.contains("2 resolved")
-            && resolved.contains("›┌ ✓ Resolved  L27"),
+        resolved.contains("1 unresolved") && resolved.contains("›▎ ✓ Resolved  L27"),
         "{resolved}"
     );
     assert_eq!(
@@ -826,34 +821,36 @@ fn merge_control_follows_the_summary_and_stays_above_the_diff() -> Result<()> {
     for width in [16, 28, 44, 80, 120] {
         let mut app = demo()?;
         let screen = render(&mut app, width, 24)?;
-        assert!(screen.contains("✓ Mergeable"), "{screen}");
+        assert!(screen.contains(if width < 28 { "M" } else { "M Merge" }));
         if width >= 80 {
             let mut rows = screen.lines();
             for text in [
-                "2 files",
+                "+5 −1   Open",
                 "Keep the last",
-                "abc12345",
-                "◷ Opened 3 days ago  ·  18 Mar 09:30 UTC  ·  Updated 23h ago",
-                "ready for review",
-                "Optional CI running",
-                "2 unresolved",
+                "@mira  fix/cache-cleanup → main",
+                "● ready for review",
+                "",
+                "✓ Mergeable",
+                "▸ Answer 2 unresolved threads u  · Wait for 2 checks i",
             ] {
                 assert!(
                     rows.next().is_some_and(|row| row.contains(text)),
                     "{text} missing in {screen}"
                 );
             }
+            assert!(screen.contains("opened 3d ago · updated 23h ago"));
+            assert!(!screen.contains("UTC") && !screen.contains("18 Mar"));
         }
         press(&mut app, KeyCode::Char('d'))?;
         let diff = render(&mut app, width, 10)?;
         assert!(
             diff.lines()
                 .nth(1)
-                .is_some_and(|row| row.contains("✓ Mergeable")),
+                .is_some_and(|row| row.contains("2/4") && row.contains('✓')),
             "{diff}"
         );
         let top = app.top;
-        click_text(&mut app, &diff, "✓ Mergeable")?;
+        click_text(&mut app, &diff, " M")?;
         assert!(app.overlay.editing());
         press(&mut app, KeyCode::Enter)?;
         let panel = render(&mut app, width, 10)?;
@@ -864,7 +861,7 @@ fn merge_control_follows_the_summary_and_stays_above_the_diff() -> Result<()> {
         press(&mut app, KeyCode::Tab)?;
         press(&mut app, KeyCode::Esc)?;
         assert_eq!(app.top, top);
-        assert!(render(&mut app, width, 10)?.contains("✓ Mergeable"));
+        assert_eq!(render(&mut app, width, 10)?, diff);
     }
     Ok(())
 }
@@ -909,7 +906,7 @@ fn blocked_and_unknown_states_explain_why_and_never_ask_for_confirmation() -> Re
         (
             "\"isDraft\":false",
             "\"isDraft\":true",
-            "mark ready for review",
+            "ark ready for review",
         ),
         (
             "\"isInMergeQueue\":false",
@@ -940,7 +937,7 @@ fn blocked_and_unknown_states_explain_why_and_never_ask_for_confirmation() -> Re
     }
     let mut app = demo()?;
     app.stale = true;
-    assert!(render(&mut app, 65, 16)?.contains("Cached data"));
+    assert!(render(&mut app, 65, 16)?.contains("▸ Cached data"));
     app.stale = false;
     app.data.checks = Load::Error("Access denied".into());
     let screen = render(&mut app, 44, 16)?;
@@ -1253,5 +1250,149 @@ fn the_repository_name_opens_its_board_and_returns_to_the_one_that_opened_it() -
     let reviews = render(&mut app, 80, 24)?;
     click_text(&mut app, &reviews, "acme/harbor")?;
     assert!(!app.wants_board);
+    Ok(())
+}
+
+fn standing(app: &mut App, resolved: bool, outdated: bool) {
+    if let Load::Ready(threads) = &mut app.data.reviews {
+        for t in threads {
+            t.is_resolved = resolved;
+            t.is_outdated = outdated;
+        }
+    }
+}
+
+#[test]
+fn the_track_fits_every_width_and_its_gates_open_their_panels() -> Result<()> {
+    let mut app = demo()?;
+    for width in 14..160 {
+        for outdated in [false, true] {
+            standing(&mut app, false, outdated);
+            for (line, hits) in [app.track(width), app.next_line(width)] {
+                assert!(line.width() <= usize::from(width), "{line}");
+                assert!(hits.iter().all(|(at, len, _)| at + len <= line.width()));
+            }
+        }
+    }
+    let mut app = demo()?;
+    let screen = render(&mut app, 90, 20)?;
+    click_text(&mut app, &screen, "✓ Mergeable")?;
+    assert!(matches!(app.overlay, Overlay::Merge(_)));
+    press(&mut app, KeyCode::Esc)?;
+    let screen = render(&mut app, 90, 20)?;
+    click_text(&mut app, &screen, "Wait for 2 checks")?;
+    assert!(matches!(app.overlay, Overlay::Checks(_)));
+    press(&mut app, KeyCode::Esc)?;
+    let screen = render(&mut app, 90, 20)?;
+    click_text(&mut app, &screen, "Answer 2 unresolved")?;
+    assert_eq!(app.review_focus, Some(ReviewTarget::Thread(0)));
+    Ok(())
+}
+
+#[test]
+fn only_unfinished_checks_animate_the_reader() -> Result<()> {
+    let mut app = demo()?;
+    assert!(app.animated());
+    let first = render(&mut app, 80, 20)?;
+    app.beat = 3;
+    let next = render(&mut app, 80, 20)?;
+    assert!(first.contains("⠋ CI 2/4") && next.contains("⠸ CI 2/4"));
+    press(&mut app, KeyCode::Char('i'))?;
+    assert!(app.animated() && render(&mut app, 80, 20)?.contains("⠸ Running"));
+    press(&mut app, KeyCode::Esc)?;
+    press(&mut app, KeyCode::Char('M'))?;
+    assert!(!app.animated());
+    press(&mut app, KeyCode::Esc)?;
+    if let Load::Ready(report) = &mut app.data.checks {
+        for check in &mut report.checks {
+            check.state = checks::State::Passed;
+        }
+    }
+    assert!(!app.animated() && render(&mut app, 80, 20)?.contains("✓ CI passed"));
+    app.data.checks = Load::Error("offline".into());
+    assert!(!app.animated());
+    Ok(())
+}
+
+#[test]
+fn next_steps_follow_the_viewer_and_end_at_the_merge() -> Result<()> {
+    let set = |app: &mut App, edits: &[(&str, &str)]| -> Result<()> {
+        let mut raw = include_str!("../demo-checks.json").to_owned();
+        for (from, to) in edits {
+            assert!(raw.contains(from), "{from}");
+            raw = raw.replace(from, to);
+        }
+        app.data.checks = Load::Ready(checks::parse(&raw)?);
+        Ok(())
+    };
+    let passed = (
+        "\"IN_PROGRESS\",\"conclusion\":null",
+        "\"COMPLETED\",\"conclusion\":\"SUCCESS\"",
+    );
+    let built = (
+        "\"QUEUED\",\"conclusion\":null",
+        "\"COMPLETED\",\"conclusion\":\"SUCCESS\"",
+    );
+    let broken = (
+        "\"QUEUED\",\"conclusion\":null",
+        "\"COMPLETED\",\"conclusion\":\"FAILURE\"",
+    );
+    let theirs = ("\"viewerDidAuthor\":true", "\"viewerDidAuthor\":false");
+    let needed = (
+        "\"reviewDecision\":null",
+        "\"reviewDecision\":\"REVIEW_REQUIRED\"",
+    );
+    let mut app = demo()?;
+
+    set(&mut app, &[passed, broken, needed])?;
+    let mine = app.next_line(140).0.to_string();
+    assert!(
+        mine.starts_with(
+            "▸ Fix 1 failed check: Build release i  · Answer 2 unresolved threads u  · Get an approval t"
+        ),
+        "{mine}"
+    );
+    set(&mut app, &[passed, broken, needed, theirs])?;
+    let other = app.next_line(140).0.to_string();
+    assert!(
+        other.starts_with("▸ Review this PR d  · 1 failed check: Build release i"),
+        "{other}"
+    );
+    // Without room for everything, say how much is hidden.
+    let narrow = app.next_line(44).0.to_string();
+    assert!(narrow.contains("Review this PR d  +3"), "{narrow}");
+
+    standing(&mut app, false, true);
+    set(&mut app, &[passed, built])?;
+    let line = app.next_line(80).0.to_string();
+    assert!(
+        line.starts_with("▸ Close out 3 outdated threads c"),
+        "{line}"
+    );
+    standing(&mut app, true, false);
+    let line = app.next_line(80).0.to_string();
+    assert!(line.starts_with("▸ Ready to merge M"), "{line}");
+    assert!(app.track(80).0.to_string().contains("✓ 3 resolved"));
+    Ok(())
+}
+
+#[test]
+fn outdated_threads_show_the_code_they_were_written_about() -> Result<()> {
+    let mut app = demo()?;
+    let raw = include_str!("../demo-reviews.json").replacen(
+        "\"isOutdated\":false",
+        r#""isOutdated":true,"origin":{"nodes":[{"diffHunk":"@@ -20,3 +20,4 @@ fn old\n first\n second\n-gone\n+cache.swap(next);"}]}"#,
+        1,
+    );
+    app.data.reviews = Load::Ready(reviews::parse(&raw)?);
+    let view = render(&mut app, 76, 70)?;
+    let (_, old) = view
+        .split_once("Outdated threads")
+        .context("missing section")?;
+    assert!(
+        old.contains("┊ -gone") && old.contains("┊ +cache.swap(next);") && old.contains("@devon"),
+        "{view}"
+    );
+    assert!(!view.contains(" first") && !view.contains("fn old"));
     Ok(())
 }

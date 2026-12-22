@@ -3,7 +3,7 @@ use crate::github::{
     Pr,
     merge::{self, Method, Verdict},
 };
-use crate::page::{BG, BLUE, GOLD, GREEN, INK, MUTED, PANEL, RED, VIOLET, clean, fit};
+use crate::page::{BG, BLUE, GOLD, GREEN, INK, MUTED, PANEL, RED, VIOLET, clean};
 use anyhow::{Context, Result, ensure};
 use ratatui::{
     Frame,
@@ -90,7 +90,7 @@ impl PullData {
         )
     }
 
-    fn merge_verdict(&self, stale: bool) -> Verdict {
+    pub(super) fn merge_verdict(&self, stale: bool) -> Verdict {
         match &self.details {
             Load::Ready(info) if info.merged => return Verdict::Merged,
             Load::Ready(info) if info.state == "closed" => return Verdict::Closed,
@@ -123,33 +123,6 @@ fn description(verdict: &Verdict) -> (&'static str, &str, Color) {
 }
 
 impl App {
-    pub(super) fn merge_line(&self, width: u16) -> Line<'static> {
-        let verdict = self.data.merge_verdict(self.stale);
-        let (label, detail, color) = description(&verdict);
-        let label = match (&verdict, width) {
-            (Verdict::Blocked(_), ..46) => "✕ Blocked",
-            (Verdict::Unknown(_), ..46) => "? Unknown",
-            _ => label,
-        };
-        let ready = matches!(verdict, Verdict::Ready(_));
-        let mut line = Line::from(label.fg(color).bold()).bg(PANEL);
-        let space = usize::from(width).saturating_sub(line.width());
-        let action = match (ready, space) {
-            (true, 10..) => " M Merge ",
-            (false, 36..) => " M Details ",
-            (false, 20..) => " M Why? ",
-            _ => " M ",
-        };
-        let room = space.saturating_sub(action.len());
-        if room > 4 && !detail.is_empty() {
-            line.push_span("  ");
-            line.push_span(fit(detail, room - 3).fg(if ready { GOLD } else { INK }));
-        }
-        line.push_span(" ".repeat(usize::from(width).saturating_sub(line.width() + action.len())));
-        line.push_span(action.bg(if ready { GREEN } else { BLUE }).fg(BG).bold());
-        line
-    }
-
     pub(super) fn open_merge(&mut self) {
         if matches!(self.data.details, Load::Loading(_))
             || matches!(self.data.checks, Load::Loading(_))

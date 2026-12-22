@@ -60,19 +60,16 @@ impl Entry<'_> {
                 reply,
                 ..
             } => {
-                let (state, color) = if t.is_resolved {
-                    ("✓ Resolved", GREEN)
-                } else {
-                    ("● Open", GOLD)
-                };
                 let who = format!("{}{}", if reply { "↳ " } else { "" }, comment.author());
                 let path = t.path.rsplit('/').next().unwrap_or(&t.path);
-                let label = if t.is_outdated {
-                    format!("{state} · outdated")
-                } else {
-                    state.to_owned()
-                };
-                (label, color, who, format!("{path} {}", t.location()))
+                let standing = t.standing();
+                let color = crate::page::accent(standing);
+                (
+                    standing.label().into(),
+                    color,
+                    who,
+                    format!("{path} {}", t.location()),
+                )
             }
         }
     }
