@@ -6,6 +6,7 @@ use refresh::{PERIOD, PullData};
 mod resolution;
 mod status;
 mod timeline;
+mod track;
 use crate::github::{
     checks::{self, Report},
     draft::Snapshot,
@@ -36,6 +37,9 @@ use crate::page::{BG, BLUE, Diagrams, GREEN, INK, MUTED, PANEL, Page, RED, Revie
 use crate::process::Request;
 use crate::rex::Inbox;
 use unicode_width::UnicodeWidthStr;
+
+/// Milliseconds per animation frame.
+const BEAT: u128 = 110;
 
 #[derive(Debug)]
 pub(crate) enum Load<T> {
@@ -127,6 +131,8 @@ struct App {
     wants_editor: bool,
     wants_board: bool,
     jump_to_diff: bool,
+    /// Animation frame. Tests and the printed demo stay on the first one.
+    beat: usize,
 }
 
 impl App {
@@ -156,6 +162,7 @@ impl App {
             wants_editor: false,
             wants_board: false,
             jump_to_diff: false,
+            beat: 0,
         })
     }
 
@@ -371,38 +378,21 @@ impl App {
             self.draw_resolution(frame, width, margin);
             return;
         }
-        if !self.overlay.editing()
-            && let Some(chip) = self.page.header.spans.first()
-        {
-            self.targets
-                .key(row(0), 0, chip.width(), KeyCode::Char('o'));
-        }
-        if matches!(self.overlay, Overlay::None)
-            && let Some((start, len)) = self.page.repo
-        {
-            self.targets.key(row(0), start, len, KeyCode::Char('B'));
+        let reading = matches!(self.overlay, Overlay::None);
+        for &(start, len, key) in &self.page.controls {
+            // The browser link works behind lists. The rest would act on a hidden page.
+            if reading || key == KeyCode::Char('o') && !self.overlay.editing() {
+                self.targets.key(row(0), start, len, key);
+            }
         }
         if self.diagrams.draw(frame, width, margin, &mut self.targets) {
             return;
-        }
-        if matches!(self.overlay, Overlay::None)
-            && matches!(&self.data.details, Load::Ready(info) if info.state == "open" && !info.merged)
-            && self.page.header.spans.len() > 1
-            && let Some(badge) = self.page.header.spans.last()
-            && self.page.header.width() == usize::from(width)
-        {
-            self.targets.key(
-                row(0),
-                usize::from(width) - badge.width(),
-                badge.width(),
-                KeyCode::Char('D'),
-            );
         }
         if matches!(
             self.overlay,
             Overlay::Checks(_) | Overlay::Reviews(_) | Overlay::Edit(_)
         ) {
-            self.draw_status(frame, row(1));
+            self.draw_track(frame, row(1));
         }
         match &mut self.overlay {
             Overlay::Timeline(view) => {
@@ -434,9 +424,9 @@ impl App {
             }
             _ => {}
         }
-        // A merged PR already has a permanent badge in the identity row.
-        let show_merge = !matches!(&self.data.details, Load::Ready(info) if info.merged);
-        let controls = if show_merge { 2 } else { 1 };
+        // Nothing is left to do on a merged PR.
+        let show_next = !matches!(&self.data.details, Load::Ready(info) if info.merged);
+        let controls = if show_next { 2 } else { 1 };
         self.height = usize::from(area.height - 2 - controls);
         let mut max = self.page.rows.len().saturating_sub(self.height);
         self.top = self.top.min(max + 1);
@@ -461,13 +451,11 @@ impl App {
             .summary_end
             .saturating_sub(self.top)
             .min(self.height);
-        let merge_y = 1 + u16::try_from(summary).unwrap_or_default();
-        if show_merge {
-            frame.render_widget(self.merge_line(width), row(merge_y));
-            self.targets
-                .bind(row(merge_y), Click::Key(KeyCode::Char('M')));
+        let dock = 1 + u16::try_from(summary).unwrap_or_default();
+        self.draw_track(frame, row(dock));
+        if show_next {
+            self.draw_next(frame, row(dock + 1));
         }
-        self.draw_status(frame, row(merge_y + controls - 1));
         let focus = self
             .review_focus
             .and_then(|target| self.page.review_row(target));
@@ -984,6 +972,7 @@ impl App {
         let mut dirty = true;
         let mut previous = String::new();
         let mut pasting = false;
+        let started = Instant::now();
         loop {
             if self.wants_editor {
                 self.editor(terminal)?;
@@ -1030,6 +1019,12 @@ impl App {
                 terminal.draw(|frame| self.draw(frame))?;
                 dirty = false;
             }
+            let animated = self.animated();
+            if animated {
+                let beat = usize::try_from(started.elapsed().as_millis() / BEAT).unwrap_or(0);
+                dirty |= beat != self.beat;
+                self.beat = beat;
+            }
             let loading = self.browser.is_some()
                 || self.diagrams.pending()
                 || self.data.loading()
@@ -1039,11 +1034,15 @@ impl App {
                 || matches!(&self.overlay, Overlay::Draft(p) if p.busy())
                 || matches!(&self.overlay, Overlay::Resolve(p) if p.request.is_some())
                 || matches!(&self.overlay,Overlay::Edit(p) if p.pending());
-            if !loading && inbox.is_none() && self.demo
-                || event::poll(Duration::from_millis(if loading { 15 } else { 200 }))?
+            if !loading && !animated && inbox.is_none() && self.demo
+                || event::poll(Duration::from_millis(match (loading, animated) {
+                    (true, _) => 15,
+                    (_, true) => 50,
+                    _ => 200,
+                }))?
             {
                 let event = event::read()?;
-                dirty = !matches!(&event, Event::Mouse(mouse) if matches!(
+                dirty |= !matches!(&event, Event::Mouse(mouse) if matches!(
                     mouse.kind,
                     event::MouseEventKind::Moved
                         | event::MouseEventKind::Drag(_)
@@ -1083,8 +1082,8 @@ pub(crate) fn demo_preview(prs: Vec<Pr>) -> Result<()> {
     for row in summary {
         writeln!(out, "{row}")?;
     }
-    writeln!(out, "{}", app.merge_line(width))?;
-    writeln!(out, "{}", app.status(width))?;
+    writeln!(out, "{}", app.track(width).0)?;
+    writeln!(out, "{}", app.next_line(width).0)?;
     for row in content {
         writeln!(out, "{row}")?;
     }

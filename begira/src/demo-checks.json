@@ -2,7 +2,7 @@
 "mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":true,
 "pullRequest":{"headRefOid":"abc1234567890123456789012345678901234567","baseRefName":"main",
 "state":"OPEN","isDraft":false,"isInMergeQueue":false,"isMergeQueueEnabled":false,
-"mergeable":"MERGEABLE","mergeStateStatus":"UNSTABLE","reviewDecision":null,"canBeRebased":true,
+"mergeable":"MERGEABLE","mergeStateStatus":"UNSTABLE","reviewDecision":null,"viewerDidAuthor":true,"canBeRebased":true,
 "commits":{"nodes":[{"commit":{"oid":"abc1234567890123456789012345678901234567","statusCheckRollup":{"contexts":{"totalCount":4,"nodes":[
   {"isRequired":false,"__typename":"CheckRun","name":"Unit tests · Linux","status":"COMPLETED","conclusion":"SUCCESS"},
   {"isRequired":false,"__typename":"CheckRun","name":"Unit tests · macOS","status":"IN_PROGRESS","conclusion":null},

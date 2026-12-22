@@ -9,6 +9,7 @@ const QUERY: &str = r#"query Checks($owner:String!, $repo:String!, $number:Int!,
     pullRequest(number:$number) {
       headRefOid baseRefName state isDraft isInMergeQueue isMergeQueueEnabled
       mergeable mergeStateStatus reviewDecision canBeRebased
+      viewerDidAuthor viewerLatestReview { state }
       baseRef { branchProtectionRule { requiresConversationResolution requiresLinearHistory requiredStatusCheckContexts } }
       commits(last:1) { nodes { commit { oid statusCheckRollup {
         contexts(first:100, after:$endCursor) {

@@ -1,10 +1,48 @@
-use super::{BLUE, Click, GOLD, GREEN, MUTED, PANEL, Page, ReviewTarget, Reviews, VIOLET, clean};
-use crate::github::reviews::{Side, Thread};
+use super::{
+    BLUE, Click, FAINT, GREEN, INK, MUTED, PANEL, Page, RED, ReviewTarget, Reviews, VIOLET, accent,
+    clean, fit,
+};
+use crate::github::reviews::{Side, Standing, Thread};
 use ratatui::style::{Color, Stylize};
 use ratatui::text::Line;
 use std::collections::HashMap;
+use unicode_width::UnicodeWidthStr;
 
 type Anchor = Option<(Side, u64)>;
+
+/// A tinted card with a colored edge. Outdated threads get a broken edge so
+/// they differ from open ones without relying on color.
+struct Look {
+    bar: &'static str,
+    accent: Color,
+    head: Color,
+    body: Color,
+}
+
+impl Look {
+    fn thread(standing: Standing) -> Self {
+        let (bar, head, body) = match standing {
+            Standing::Open => ("▎", Color::Rgb(56, 47, 40), Color::Rgb(33, 32, 36)),
+            Standing::Outdated => ("┊", Color::Rgb(41, 37, 62), Color::Rgb(26, 27, 43)),
+            Standing::Resolved => ("▎", Color::Rgb(27, 45, 47), Color::Rgb(21, 30, 38)),
+        };
+        Self {
+            bar,
+            accent: accent(standing),
+            head,
+            body,
+        }
+    }
+
+    fn body(accent: Color) -> Self {
+        Self {
+            bar: "▎",
+            accent,
+            head: PANEL,
+            body: Color::Rgb(21, 28, 41),
+        }
+    }
+}
 
 pub(super) struct ReviewIndex<'a> {
     threads: &'a [Thread],
@@ -46,23 +84,24 @@ impl Page {
         if feedback.bodies.is_empty() {
             return;
         }
-        self.rows
-            .push(Line::from("PR reviews".fg(super::INK).bold()));
+        self.rows.push(Line::from("PR reviews".fg(INK).bold()));
         for (i, review) in feedback.bodies.iter().enumerate() {
             self.body_rows.push(self.rows.len());
             let target = ReviewTarget::Body(i);
             self.actions.insert(self.rows.len(), Click::Review(target));
             let name = clean(&review.comment.author());
             let accent = if name == "CodeRabbit" { VIOLET } else { BLUE };
+            let look = Look::body(accent);
             self.wrap(
                 Line::from(vec![
-                    format!("┌ {name}").fg(accent).bold(),
+                    look.bar.fg(accent),
+                    format!(" {name}").fg(accent).bold(),
                     format!("  {}", review.verdict()).fg(MUTED),
                 ])
-                .bg(PANEL),
+                .bg(look.head),
             );
             let mut body = Self {
-                width: self.width.saturating_sub(3).max(1),
+                width: self.width.saturating_sub(2).max(1),
                 ..Default::default()
             };
             body.markdown(&review.comment.body);
@@ -74,7 +113,7 @@ impl Page {
                 self.actions
                     .insert(self.rows.len() + PREVIEW_ROWS, Click::Review(target));
             }
-            self.review_card(body, accent);
+            self.review_card(body, &look);
         }
         self.rows.push(Line::default());
     }
@@ -101,68 +140,133 @@ impl Page {
     }
 
     pub(super) fn detached_threads(&mut self, index: &ReviewIndex) {
-        for (i, t) in index.threads.iter().enumerate() {
-            if self.thread_rows.get(i) != Some(&0) {
-                continue;
+        for (standing, title, why) in [
+            (Standing::Open, "Outside the current diff", ""),
+            (
+                Standing::Outdated,
+                "Outdated threads",
+                "The code changed after these comments",
+            ),
+            (Standing::Resolved, "Resolved outside the diff", ""),
+        ] {
+            let mut first = true;
+            for (i, t) in index.threads.iter().enumerate() {
+                if self.thread_rows.get(i) != Some(&0) || t.standing() != standing {
+                    continue;
+                }
+                if std::mem::take(&mut first) {
+                    self.detached.get_or_insert(self.rows.len());
+                    self.rows.push(Line::default());
+                    let mut heading = Line::from(title.fg(accent(standing)).bold());
+                    if heading.width() + why.len() + 2 <= usize::from(self.width) {
+                        heading.push_span(format!("  {why}").fg(MUTED));
+                    }
+                    self.rows.push(heading);
+                } else if standing != Standing::Resolved {
+                    self.rows.push(Line::default());
+                }
+                self.thread(index, i);
             }
-            if self.detached.is_none() {
-                self.detached = Some(self.rows.len());
-                self.rows.push(Line::default());
-                self.rows
-                    .push(Line::from("Outside the current diff".fg(BLUE).bold()));
-            }
-            self.wrap(Line::from(clean(&t.path).fg(MUTED)));
-            self.thread(index, i);
         }
     }
 
     fn thread(&mut self, index: &ReviewIndex, i: usize) {
+        let detached = self.detached.is_some();
         let (Some(t), Some(row)) = (index.threads.get(i), self.thread_rows.get_mut(i)) else {
             return;
         };
         *row = self.rows.len();
+        let start = *row;
         let target = ReviewTarget::Thread(i);
-        self.actions.insert(*row, Click::Review(target));
-        let (accent, state) = if t.is_resolved {
-            (GREEN, "✓ Resolved")
-        } else {
-            (GOLD, "● Unresolved")
+        let standing = t.standing();
+        let look = Look::thread(standing);
+        let width = usize::from(self.width);
+        let label = match standing {
+            Standing::Open => "● Unresolved",
+            _ => standing.label(),
         };
-        let collapsed = t.is_resolved && index.expanded != Some(i);
         let mut header = Line::from(vec![
-            format!("┌ {state}").fg(accent).bold(),
-            format!("  {}", t.location()).fg(MUTED),
-        ])
-        .bg(PANEL);
+            look.bar.fg(look.accent),
+            format!(" {label}").fg(look.accent).bold(),
+        ]);
+        let mut place = t.location();
         if t.is_outdated {
-            header.push_span("  Outdated".fg(VIOLET));
+            place = format!("was {place}");
         }
-        if collapsed {
-            let author = t
-                .comments
-                .nodes
-                .first()
-                .map(|c| clean(&c.author()))
-                .unwrap_or_default();
-            header.push_span(format!("  {author}").fg(BLUE));
-            header.push_span("  · c to open".fg(MUTED));
-            let start = self.rows.len();
-            self.wrap(header);
-            for row in start + 1..self.rows.len() {
-                self.actions.insert(row, Click::Review(target));
+        if detached {
+            let room = width.saturating_sub(header.width() + place.width() + 4);
+            place = format!("{}  {place}", fit(&t.path, room.max(8)));
+        }
+        header.push_span(format!("  {place}").fg(if standing == Standing::Resolved {
+            MUTED
+        } else {
+            INK
+        }));
+        if standing == Standing::Resolved && index.expanded != Some(i) {
+            // One quiet row says who and what. The rest is a click away.
+            if let Some(first) = t.comments.nodes.first() {
+                header.push_span(format!("  {}", clean(&first.author())).fg(MUTED));
+                let room = width.saturating_sub(header.width() + 2);
+                if room >= 8 {
+                    let text = fit(&super::preview(first.preview()), room);
+                    header.push_span(format!("  {text}").fg(FAINT));
+                }
             }
+            self.wrap(header);
+        } else {
+            let count = t.comments.total_count;
+            let count = format!("{count} comment{} ", if count == 1 { "" } else { "s" });
+            if header.width() + count.len() + 2 <= width {
+                header.push_span(" ".repeat(width - header.width() - count.len()));
+                header.push_span(count.fg(MUTED));
+            }
+            self.wrap(header.bg(look.head));
+        }
+        for row in start..self.rows.len() {
+            self.actions.insert(row, Click::Review(target));
+        }
+        if standing == Standing::Resolved && index.expanded != Some(i) {
             return;
         }
-        self.wrap(header);
-        let body = Self::thread_comments(t, self.width.saturating_sub(3).max(1));
-        self.review_card(body, accent);
+        let mut body = Self {
+            width: self.width.saturating_sub(2).max(1),
+            ..Default::default()
+        };
+        if detached {
+            body.excerpt(t);
+        }
+        body.rows
+            .append(&mut Self::thread_comments(t, body.width).rows);
+        self.review_card(body, &look);
         if let Some(action) = t.action() {
-            let at = self.rows.len() - 1;
-            self.actions.insert(at, Click::Resolution(i));
-            if let Some(line) = self.rows.last_mut() {
-                line.push_span(" x ".fg(BLUE).bg(PANEL).bold());
-                line.push_span(format!("{} ", action.label()).fg(super::INK).bg(PANEL));
-            }
+            self.actions.insert(self.rows.len(), Click::Resolution(i));
+            self.rows.push(
+                Line::from(vec![
+                    look.bar.fg(look.accent),
+                    " ".into(),
+                    " x ".fg(BLUE).bg(PANEL).bold(),
+                    format!("{} ", action.label()).fg(INK).bg(PANEL),
+                ])
+                .bg(look.body),
+            );
+        }
+    }
+
+    /// An outdated comment makes little sense without the code it was about.
+    fn excerpt(&mut self, t: &Thread) {
+        const LINES: usize = 3;
+        let lines = t.excerpt(LINES);
+        for code in &lines {
+            let color = match code.as_bytes().first() {
+                Some(b'+') => GREEN,
+                Some(b'-') => RED,
+                _ => MUTED,
+            };
+            let code = fit(&code.replace('\t', "    "), usize::from(self.width));
+            self.rows.push(Line::from(code.fg(color).dim()));
+        }
+        if !lines.is_empty() {
+            self.rows.push(Line::default());
         }
     }
 
@@ -179,16 +283,14 @@ impl Page {
             }
             let arrow = if j == 0 { "" } else { "↳ " };
             let mut author = Line::from(format!("{arrow}{name}").fg(color).bold());
-            if let Some(time) = comment
+            if let Some(when) = comment
                 .published_at
-                .as_ref()
-                .or(comment.created_at.as_ref())
-                .and_then(|stamp| stamp.get(..16))
+                .as_deref()
+                .or(comment.created_at.as_deref())
+                .and_then(crate::time::since)
+                && author.width() + when.len() + 2 <= usize::from(body.width)
             {
-                let stamp = format!("  {} UTC", clean(time).replace('T', " "));
-                if author.width() + stamp.len() <= usize::from(body.width) {
-                    author.push_span(stamp.fg(MUTED));
-                }
+                author.push_span(format!("  {when}").fg(MUTED));
             }
             body.wrap(author);
             body.markdown(&comment.body);
@@ -205,14 +307,14 @@ impl Page {
         body
     }
 
-    fn review_card(&mut self, body: Self, accent: Color) {
+    fn review_card(&mut self, body: Self, look: &Look) {
         for mut line in body.rows {
-            line.spans.insert(0, "│  ".fg(accent));
+            line.spans
+                .insert(0, format!("{} ", look.bar).fg(look.accent));
             if line.style.bg.is_none() {
-                line = line.bg(Color::Rgb(21, 28, 41));
+                line = line.bg(look.body);
             }
             self.rows.push(line);
         }
-        self.rows.push(Line::from("└─".fg(accent)));
     }
 }

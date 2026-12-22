@@ -67,22 +67,6 @@ pub(crate) fn since(iso: &str) -> Option<String> {
     })
 }
 
-/// `3 days ago`, for a line with room to spare.
-pub(crate) fn since_long(iso: &str) -> Option<String> {
-    let secs = now() - parse(iso)?;
-    let days = secs / 86_400;
-    let (n, unit) = match secs {
-        ..60 => return Some("just now".into()),
-        60..3600 => (secs / 60, "minute"),
-        3600..86_400 => (secs / 3600, "hour"),
-        _ if days < 14 => (days, "day"),
-        _ if days < 70 => (days / 7, "week"),
-        _ if days < 365 => (days / 30, "month"),
-        _ => (days / 365, "year"),
-    };
-    Some(format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" }))
-}
-
 /// `14 Dec`, with the year when it isn't the current one.
 pub(crate) fn day(iso: &str) -> Option<String> {
     let (year, month, day) = (field(iso, 0, 4)?, field(iso, 5, 2)?, field(iso, 8, 2)?);
@@ -120,18 +104,17 @@ mod tests {
         ] {
             assert_eq!(parse(bad), None, "{bad}");
         }
-        for (at, short, long) in [
-            ("2026-03-21T12:00:30Z", "now", "just now"),
-            ("2026-03-21T11:59:30Z", "now", "just now"),
-            ("2026-03-21T11:15:00Z", "45m", "45 minutes ago"),
-            ("2026-03-21T11:00:00Z", "1h", "1 hour ago"),
-            ("2026-03-18T09:30:00Z", "3d", "3 days ago"),
-            ("2026-02-21T12:00:00Z", "4w", "4 weeks ago"),
-            ("2025-11-21T12:00:00Z", "4mo", "4 months ago"),
-            ("2024-01-01T00:00:00Z", "2y", "2 years ago"),
+        for (at, short) in [
+            ("2026-03-21T12:00:30Z", "now"),
+            ("2026-03-21T11:59:30Z", "now"),
+            ("2026-03-21T11:15:00Z", "45m"),
+            ("2026-03-21T11:00:00Z", "1h"),
+            ("2026-03-18T09:30:00Z", "3d"),
+            ("2026-02-21T12:00:00Z", "4w"),
+            ("2025-11-21T12:00:00Z", "4mo"),
+            ("2024-01-01T00:00:00Z", "2y"),
         ] {
             assert_eq!(age(at).as_deref(), Some(short), "{at}");
-            assert_eq!(since_long(at).as_deref(), Some(long), "{at}");
         }
         assert_eq!(since("2026-03-18T09:30:00Z").as_deref(), Some("3d ago"));
         assert_eq!(day("2026-03-18T09:30:00Z").as_deref(), Some("18 Mar"));

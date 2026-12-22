@@ -1,16 +1,17 @@
 # Begira
 
 Read a GitHub pull request beside a conversation or in a terminal of its own.
-The header groups the title, author, branches and labels above the merge
-status, CI and reviews. As you scroll into the description and diff, the
-status and actions stay visible. Click the PR number or press `o` to open
+The header groups the title, author, branches, age and labels. Two rows below
+it stay visible as you scroll into the description and diff. The first is a
+track of what stands between the PR and its merge: CI, threads, review and
+merge. While checks run, the CI end of the track fills up and moves. The
+second lists the [next steps](#next-steps), most urgent first. Click the PR number or press `o` to open
 the current PR on GitHub. Press `f` or click a file heading to see changed
-paths with per-file totals. Below the branches, **Opened** gives the PR's
-age and its creation time in UTC, followed by when it was last updated,
-merged or closed. Click the repository name or press `B` for that
+paths with per-file totals. The age turns gold after two weeks. Wide panes
+also say when the PR was last updated, merged or closed. Click the repository name or press `B` for that
 repository's [dashboard](#repository-dashboard). `q` returns to the PR.
 
-Click the CI or review counts, labels, diagrams and shortcut labels to open
+Click a gate on the track, a next step, labels, diagrams and shortcut labels to open
 their controls. Click a file, review or timeline row to open it. Click
 **Esc back** to return. The mouse wheel scrolls the active view.
 
@@ -136,6 +137,16 @@ Review requests are disabled when the timeline is stale or incomplete.
 GitHub supplies up to 100 comments per thread in this view. Press `o` to
 inspect a longer thread on GitHub.
 
+## Next steps
+
+The row under the track says what is left before a merge and which key opens
+it, for example **Answer 2 unresolved threads u**. Steps that do not fit are
+counted as **+2**. Press `M` for the full merge status. On your own PR the
+steps are instructions: fix failed checks, answer threads, close out outdated
+ones, mark it ready or get an approval. On someone else's PR the first step is
+your review if you have not left one, and the rest describe what the author
+still has open. **Ready to merge** means nothing is left.
+
 ## Review and CI
 
 **PR reviews** shows the text reviewers submit for the whole PR, newest first,
@@ -144,12 +155,18 @@ to read a long comment in full. A GitHub link ending in
 `#pullrequestreview-…` opens that review directly in Begira, including when
 Rex already has the PR open.
 
-The status bar counts unresolved **threads** once, even when they have several
+The track counts unresolved **threads** once, even when they have several
 replies. Human and CodeRabbit comments appear directly below the relevant added,
 removed or unchanged line. Click a folded thread's header or open it with `c`.
 The file picker shows the unresolved count for each file in the patch. Feedback
-on earlier revisions and lines missing from the patch is listed under **Outside
-the current diff**. Outdated feedback still counts until GitHub marks it resolved.
+on lines missing from the patch is listed under **Outside the current diff**.
+
+Threads come in three looks. **● Unresolved** has a gold card on the code it is
+about. **◌ Outdated** is still unresolved, but a later push changed its lines.
+It has a violet card with a broken edge under **Outdated threads**, with the
+last lines of the original code. Outdated threads have their own count and
+still need someone to resolve them on GitHub. **✓ Resolved** folds into one row
+with its author and first line.
 
 Click **Resolve** underneath a thread, or select it with `u`, in the reviews
 list or in the timeline and press `x`. Check the file, line and replies, then
@@ -158,8 +175,7 @@ click **y Resolve** or press `y`. Esc cancels. The same controls let you
 account has permission. Resolving a reply resolves the entire thread.
 
 The CI indicator combines check runs and commit statuses. It shows the number
-of failures when a check fails, progress while checks run, or the number
-that passed on success. Narrow panes show a shorter status. **No runs** means
+of failures when a check fails, progress while checks run, or **CI passed**. Narrow panes show a shorter status. **No runs** means
 GitHub has reported no checks on the latest commit. **Unavailable** means the
 query failed. Press `i` for individual results, with failures first.
 

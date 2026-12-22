@@ -1,9 +1,9 @@
-use super::{App, Click, KeyCode, Load, Overlay};
+use super::{App, Click, KeyCode, Load, Overlay, track::spinner};
 use crate::github::checks::{Check, Report, State};
 use crate::github::reviews::ThreadAction;
 use crate::page::{BLUE, GOLD, GREEN, INK, MUTED, PANEL, RED, ReviewTarget, clean};
 use ratatui::style::{Color, Stylize};
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 use ratatui::{Frame, layout::Rect};
 
 fn state_label(state: State) -> (&'static str, Color) {
@@ -29,138 +29,7 @@ impl Load<Report> {
     }
 }
 
-fn ci_label(checks: &Load<Report>, width: u16) -> Span<'static> {
-    match checks {
-        Load::Loading(_) => "CI …".fg(MUTED),
-        Load::Error(_) => "CI unavailable".fg(RED),
-        Load::Ready(report) => {
-            let checks = &report.checks;
-            let Some(first) = checks.first() else {
-                return "CI · No runs".fg(MUTED);
-            };
-            let (label, color) = state_label(first.state);
-            let text = match first.state {
-                State::Failed if width >= 38 => {
-                    let failures = checks.iter().filter(|c| c.state == State::Failed).count();
-                    format!("CI ✕ {failures} failed")
-                }
-                state if state.in_progress() && width >= 54 => {
-                    let done = checks.iter().filter(|c| !c.state.in_progress()).count();
-                    format!("CI {label} {done}/{} done", checks.len())
-                }
-                State::Passed if width >= 38 => {
-                    let passed = checks.iter().filter(|c| c.state == State::Passed).count();
-                    format!("CI ✓ {passed} passed")
-                }
-                _ => format!("CI {label}"),
-            };
-            text.fg(color).bold()
-        }
-    }
-}
-
 impl App {
-    pub(super) fn status(&self, width: u16) -> Line<'static> {
-        let mut line = Line::default().bg(PANEL);
-        let ci = ci_label(&self.data.checks, width);
-        let count = self.data.bodies.items().len();
-        let body_label = match &self.data.bodies {
-            Load::Loading(_) => "PR reviews …".fg(MUTED),
-            Load::Error(_) => "PR reviews unavailable".fg(RED),
-            Load::Ready(_) => match count {
-                0 if matches!(&self.data.checks, Load::Ready(report) if report.merge.approved()) => {
-                    "✓ Approved".fg(GREEN)
-                }
-                0 => "No reviews".fg(MUTED),
-                1 => "1 PR review".fg(BLUE),
-                _ => format!("{count} PR reviews").fg(BLUE),
-            },
-        };
-        let (reviews, extra) = match &self.data.reviews {
-            Load::Loading(_) => ("Reviews …".fg(MUTED), String::new()),
-            Load::Error(_) => ("Reviews unavailable".fg(RED), String::new()),
-            Load::Ready(threads) if threads.is_empty() => (body_label.clone(), String::new()),
-            Load::Ready(threads) => {
-                let open = threads.iter().filter(|t| !t.is_resolved).count();
-                let resolved = threads.len() - open;
-                if open == 0 {
-                    (
-                        format!("✓ All {resolved} resolved").fg(GREEN),
-                        String::new(),
-                    )
-                } else {
-                    (
-                        format!("● {open} unresolved").fg(GOLD).bold(),
-                        format!("   ✓ {resolved} resolved"),
-                    )
-                }
-            }
-        };
-        let width = usize::from(width);
-        if ci.width() + reviews.width() + 3 > width {
-            line.push_span(ci);
-            if let Load::Ready(threads) = &self.data.reviews {
-                let open = threads.iter().filter(|t| !t.is_resolved).count();
-                line.push_span(format!("  {open} open").fg(if open > 0 { GOLD } else { GREEN }));
-            }
-        } else {
-            line.push_span(ci);
-            line.push_span("   ");
-            line.push_span(reviews);
-        }
-        if line.width() + extra.chars().count() <= width {
-            line.push_span(extra.fg(MUTED));
-        }
-        if !self.data.reviews.items().is_empty()
-            && (count > 0 || matches!(self.data.bodies, Load::Error(_)))
-            && line.width() + body_label.width() + 3 <= width
-        {
-            line.push_span("   ");
-            line.push_span(body_label);
-        }
-        line
-    }
-
-    pub(super) fn draw_status(&mut self, frame: &mut Frame, bar: Rect) {
-        let mut bar = bar;
-        if matches!(self.overlay, Overlay::None | Overlay::Reviews(_))
-            && let Load::Ready(snapshot) = &self.data.draft
-            && let Some(n) = snapshot.count()
-        {
-            let label = if bar.width >= 34 {
-                format!(" R Submit ({n}) ")
-            } else {
-                format!(" R {n} ")
-            };
-            let w = u16::try_from(label.len())
-                .unwrap_or_default()
-                .min(bar.width);
-            let area = Rect::new(bar.right() - w, bar.y, w, 1);
-            self.targets.bind(area, Click::Key(KeyCode::Char('R')));
-            frame.render_widget(label.fg(crate::page::BG).bg(GOLD).bold(), area);
-            bar.width = bar.width.saturating_sub(w + 1);
-        }
-        let line = self.status(bar.width);
-        let width = usize::from(bar.width);
-        if !self.overlay.editing() {
-            let ci = line.spans.first().map_or(0, Span::width).min(width);
-            self.targets.key(bar, 0, ci, KeyCode::Char('i'));
-            self.targets
-                .key(bar, ci, line.width().min(width) - ci, KeyCode::Char('c'));
-        }
-        let space = width.saturating_sub(line.width() + 2);
-        frame.render_widget(line, bar);
-        if matches!(self.overlay, Overlay::None)
-            && let Some(hint) = ["t timeline  i checks", "t timeline"]
-                .into_iter()
-                .find(|h| h.len() <= space)
-        {
-            let w = u16::try_from(hint.len()).unwrap_or_default();
-            let at = Rect::new(bar.right() - w, bar.y, w, 1);
-            frame.render_widget(self.targets.shortcuts(at, hint).bg(PANEL), at);
-        }
-    }
-
     pub(super) fn review_order(&self) -> Vec<ReviewTarget> {
         let threads = self.data.reviews.items();
         let mut order = (0..threads.len())
@@ -267,17 +136,13 @@ impl App {
                     let Some(t) = self.data.reviews.items().get(i) else {
                         continue;
                     };
-                    header.push_span(if t.is_resolved {
-                        "✓ Resolved ".fg(GREEN)
-                    } else {
-                        "● Open ".fg(GOLD)
-                    });
+                    let standing = t.standing();
+                    header.push_span(
+                        format!("{} ", standing.label()).fg(crate::page::accent(standing)),
+                    );
                     let first = t.comments.nodes.first();
                     let name = first.map(|c| clean(&c.author())).unwrap_or_default();
                     header.push_span(format!("{name}  ").fg(BLUE).bold());
-                    if t.is_outdated {
-                        header.push_span("Outdated  ".fg(GOLD));
-                    }
                     let file = t.path.rsplit('/').next().unwrap_or_default();
                     header.push_span(format!("{} {}", clean(file), t.location()).fg(INK));
                     let n_replies = t.comments.total_count.saturating_sub(1);
@@ -344,6 +209,10 @@ impl App {
                 Load::Ready(report) => {
                     for (n, check) in report.checks.iter().enumerate().skip(offset).take(slots) {
                         let (label, color) = state_label(check.state);
+                        let label = match check.state {
+                            State::Running => label.replace('◉', spinner(self.beat)),
+                            _ => label.to_owned(),
+                        };
                         let item = Line::from(vec![
                             format!(" {label:<12} ").fg(color),
                             if check.required {

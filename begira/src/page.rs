@@ -17,7 +17,7 @@ pub(crate) use markdown::preview;
 use ratatui::crossterm::event::KeyCode;
 mod reviews;
 mod syntax;
-use crate::github::reviews::{ReviewBody, Thread};
+use crate::github::reviews::{ReviewBody, Standing, Thread};
 use reviews::ReviewIndex;
 
 pub(crate) const BG: Color = Color::Rgb(17, 22, 32);
@@ -29,6 +29,18 @@ pub(crate) const GOLD: Color = Color::Rgb(252, 201, 126);
 pub(crate) const GREEN: Color = Color::Rgb(106, 224, 167);
 pub(crate) const RED: Color = Color::Rgb(255, 143, 156);
 pub(crate) const VIOLET: Color = Color::Rgb(190, 166, 255);
+/// Lines and separators that should sit behind the text.
+pub(crate) const RAIL: Color = Color::Rgb(66, 80, 105);
+/// Text that can wait, such as the preview of a resolved thread.
+pub(crate) const FAINT: Color = Color::Rgb(108, 123, 149);
+
+pub(crate) fn accent(standing: Standing) -> Color {
+    match standing {
+        Standing::Open => GOLD,
+        Standing::Outdated => VIOLET,
+        Standing::Resolved => GREEN,
+    }
+}
 
 #[derive(Clone, Debug)]
 struct Markdown;
@@ -139,9 +151,9 @@ pub(crate) struct Reviews<'a> {
 #[derive(Debug, Default)]
 pub(crate) struct Page {
     pub(crate) header: Row,
-    /// Columns of the repository name in the header, when it is drawn.
-    pub(crate) repo: Option<(usize, usize)>,
-    /// Merge and CI controls sit between the PR summary and the description.
+    /// Columns of the number, repository and status that the header drew.
+    pub(crate) controls: Vec<(usize, usize, KeyCode)>,
+    /// The gates and to-do rows sit between the PR summary and the description.
     pub(crate) summary_end: usize,
     pub(crate) rows: Vec<Row>,
     pub(crate) actions: std::collections::HashMap<usize, Click>,
@@ -183,7 +195,7 @@ impl Page {
             width,
             ..Self::default()
         };
-        (page.header, page.repo) = Self::identity(usize::from(width), pr, details);
+        page.identity(usize::from(width), pr, details);
         if let Load::Ready(info) = details {
             page.summary(info, diagrams);
         } else {
@@ -242,131 +254,133 @@ impl Page {
         self.rows.push(Line::default());
     }
 
-    fn identity(width: usize, pr: &Pr, details: &Load<Details>) -> (Row, Option<(usize, usize)>) {
-        let chip = if width >= 19 {
-            format!(" #{} ↗ ", pr.number)
-        } else {
-            format!("#{}", pr.number)
-        };
-        let mut line = Line::from(chip.fg(BG).bg(BLUE).bold());
-        let Load::Ready(info) = details else {
-            let name = fit(&pr.repo, width.saturating_sub(line.width() + 2));
-            let at = (line.width() + 2, name.width());
+    fn identity(&mut self, width: usize, pr: &Pr, details: &Load<Details>) {
+        let mut line = Line::from(format!("#{}", pr.number).fg(BLUE).bold());
+        self.controls
+            .push((0, line.width().min(width), KeyCode::Char('o')));
+        let mut badge = Span::default();
+        let mut stats = vec![];
+        if let Load::Ready(info) = details {
+            let (state, color) = if info.merged {
+                ("Merged", VIOLET)
+            } else if info.state == "closed" {
+                ("Closed", RED)
+            } else if info.draft {
+                ("Draft", GOLD)
+            } else {
+                ("Open", GREEN)
+            };
+            badge = format!(" {state} ").fg(BG).bg(color).bold();
+            stats = vec![
+                format!("+{}", info.additions).fg(GREEN),
+                format!(" −{}  ", info.deletions).fg(RED),
+            ];
+        }
+        let room = width.saturating_sub(line.width() + badge.width() + 3);
+        if room > 1 {
+            let name = fit(&pr.repo, room);
             line.push_span("  ");
+            self.controls
+                .push((line.width(), name.width(), KeyCode::Char('B')));
             line.push_span(name.fg(MUTED));
-            return (line, Some(at).filter(|(_, len)| *len > 0));
-        };
-        let (state, color) = if info.merged {
-            ("Merged", VIOLET)
-        } else if info.state == "closed" {
-            ("Closed", RED)
-        } else if info.draft {
-            ("Draft", GOLD)
-        } else {
-            ("Open", BLUE)
-        };
-        let badge =
-            if !info.merged && info.state == "open" && width >= line.width() + state.len() + 6 {
-                format!(" {state} · D ")
-            } else {
-                format!(" {state} ")
-            }
-            .fg(BG)
-            .bg(color)
-            .bold();
-        let repo_room = width.saturating_sub(line.width() + badge.width() + 3);
-        let mut repo = None;
-        if repo_room > 1 {
-            line.push_span("  ");
-            let name = fit(&pr.repo, repo_room);
-            repo = Some((line.width(), name.width()));
-            line.push_span(name.fg(INK).underlined());
         }
-        let room = width.saturating_sub(line.width() + badge.width());
-        let plus = format!("+{}", info.additions);
-        let minus = format!("−{}", info.deletions);
-        let files = format!(
-            "{} file{}  ",
-            info.changed_files,
-            if info.changed_files == 1 { "" } else { "s" }
-        );
-        let stats = plus.width() + minus.width() + 3;
-        if room >= stats + 2 {
-            let gap = room - stats;
-            if gap >= files.len() + 2 {
-                line.push_span(" ".repeat(gap - files.len()));
-                line.push_span(files.fg(MUTED));
-            } else {
-                line.push_span(" ".repeat(gap));
-            }
-            line.push_span(plus.fg(GREEN));
-            line.push_span(" ");
-            line.push_span(minus.fg(RED));
-            line.push_span("  ");
+        let size = stats.iter().map(Span::width).sum::<usize>();
+        let gap = width.saturating_sub(line.width() + badge.width());
+        if gap >= size + 2 {
+            line.push_span(" ".repeat(gap - size));
+            line.spans.append(&mut stats);
         } else {
-            line.push_span(" ".repeat(room));
+            line.push_span(" ".repeat(gap));
         }
-        if line.width() + badge.width() <= width {
+        if badge.width() > 0 && line.width() + badge.width() <= width {
+            if matches!(details, Load::Ready(info) if info.state == "open" && !info.merged) {
+                self.controls
+                    .push((line.width(), badge.width(), KeyCode::Char('D')));
+            }
             line.push_span(badge);
         }
-        (line, repo)
+        self.header = line;
     }
 
-    /// When the PR was opened is the first thing a reviewer asks of a stale
-    /// branch, so the date and age get a row of their own.
-    fn dates(info: &Details) -> Option<Row> {
-        let created = info.created_at.as_deref()?;
-        let age = crate::time::since_long(created)?;
+    /// Longest to shortest. A stale branch is the first thing a reviewer asks
+    /// about, so its age survives in every pane that has room for it.
+    fn ages(info: &Details) -> Vec<Vec<Span<'static>>> {
+        let Some(created) = info.created_at.as_deref() else {
+            return vec![];
+        };
+        let Some(age) = crate::time::since(created) else {
+            return vec![];
+        };
         let old =
             crate::time::parse(created).is_some_and(|at| crate::time::now() - at > 14 * 86_400);
-        let mut row = Line::from(vec![
-            "◷ Opened ".fg(GOLD).bold(),
-            age.fg(if old { GOLD } else { INK }).bold(),
-            format!("  ·  {} UTC", crate::time::minute(created)?).fg(INK),
-        ]);
-        let (label, at, color) = if let Some(at) = info.merged_at.as_deref() {
-            ("Merged", Some(at), VIOLET)
+        let color = if old { GOLD } else { MUTED };
+        let (label, at, tint) = if info.merged_at.is_some() {
+            ("merged", info.merged_at.as_deref(), VIOLET)
         } else if info.state == "closed" {
-            ("Closed", info.closed_at.as_deref(), RED)
+            ("closed", info.closed_at.as_deref(), RED)
         } else {
-            ("Updated", info.updated_at.as_deref(), MUTED)
+            ("updated", info.updated_at.as_deref(), MUTED)
         };
+        let mut ages = vec![vec![format!("opened {age}").fg(color)], vec![age.fg(color)]];
         if let Some(when) = at.and_then(crate::time::since) {
-            row.push_span("  ·  ".fg(MUTED));
-            row.push_span(format!("{label} {when}").fg(color));
+            let mut full = ages[0].clone();
+            full.push(" · ".fg(RAIL));
+            full.push(format!("{label} {when}").fg(tint));
+            ages.insert(0, full);
         }
-        Some(row)
+        ages
+    }
+
+    /// Author, branches and age share one row. The head branch gives way first.
+    fn byline(&mut self, info: &Details) {
+        const SHORTEST_BRANCH: usize = 12;
+        let width = usize::from(self.width);
+        let author = info.user.as_ref().map_or("ghost", |u| u.login.as_str());
+        let author = format!("@{}", clean(author));
+        let head = clean(&info.head.name);
+        let base = clean(&info.base.name);
+        let fixed = author.width() + base.width() + 5;
+        let ages = Self::ages(info);
+        let size = |age: &[Span]| age.iter().map(Span::width).sum::<usize>() + 2;
+        let age = ages
+            .iter()
+            .find(|age| fixed + head.width() + size(age) <= width)
+            .or(ages
+                .last()
+                .filter(|age| fixed + SHORTEST_BRANCH + size(age) <= width))
+            .cloned()
+            .unwrap_or_default();
+        let taken = fixed + if age.is_empty() { 0 } else { size(&age) };
+        let head = fit(&head, width.saturating_sub(taken).max(SHORTEST_BRANCH));
+        let mut line = Line::from(vec![
+            author.fg(BLUE),
+            "  ".into(),
+            head.fg(INK),
+            " → ".fg(MUTED),
+            base.fg(MUTED),
+        ]);
+        if !age.is_empty() {
+            line.push_span(" ".repeat(width.saturating_sub(line.width() + size(&age) - 2)));
+            line.spans.extend(age);
+        }
+        self.wrap(line);
     }
 
     fn summary(&mut self, info: &Details, diagrams: &mut Diagrams) {
         self.wrap(Line::from(clean(&info.title).fg(INK).bold()));
-        let author = info.user.as_ref().map_or("ghost", |u| u.login.as_str());
-        let mut branches = Line::from(vec![
-            format!("@{}", clean(author)).fg(BLUE).bold(),
-            "  ·  ".fg(MUTED),
-            clean(&info.head.name).fg(INK),
-            " → ".fg(MUTED),
-            clean(&info.base.name).fg(VIOLET).bold(),
-        ]);
-        if let Some(sha) = info.head.sha.as_deref().and_then(|s| s.get(..8))
-            && branches.width() + sha.len() + 2 <= usize::from(self.width)
-        {
-            branches.push_span(" ".repeat(usize::from(self.width) - branches.width() - sha.len()));
-            branches.push_span(clean(sha).fg(MUTED));
-        }
-        self.wrap(branches);
-        if let Some(dates) = Self::dates(info) {
-            self.wrap(dates);
-        }
+        self.byline(info);
         let first_label = self.rows.len();
         let mut labels = Line::default();
         for label in &info.labels {
-            let text = format!(" {} ", clean(&label.name));
-            if labels.width() > 0 && labels.width() + text.width() > usize::from(self.width) {
+            let text = clean(&label.name);
+            let gap = if labels.width() > 0 { 2 } else { 0 };
+            if gap > 0 && labels.width() + gap + 2 + text.width() > usize::from(self.width) {
                 self.wrap(std::mem::take(&mut labels));
+            } else {
+                labels.push_span(" ".repeat(gap));
             }
-            labels.push_span(text.fg(label_color(label)).bg(PANEL).bold());
-            labels.push_span(" ");
+            labels.push_span("● ".fg(label_color(label)));
+            labels.push_span(text.fg(MUTED));
         }
         if labels.width() > 0 {
             self.wrap(labels);
@@ -374,6 +388,8 @@ impl Page {
         for row in first_label..self.rows.len() {
             self.actions.insert(row, Click::Key(KeyCode::Char('l')));
         }
+        // Set the dock apart from the facts above it.
+        self.rows.push(Line::default());
         self.summary_end = self.rows.len();
         self.rows.push(Line::default());
         let body = info.body.as_deref().unwrap_or("").trim();
