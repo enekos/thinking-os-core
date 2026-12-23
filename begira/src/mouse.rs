@@ -87,6 +87,8 @@ impl Targets {
                 "Enter" | "↵" => Some(KeyCode::Enter),
                 "Space" => Some(KeyCode::Char(' ')),
                 "Tab" => Some(KeyCode::Tab),
+                "↑" => Some(KeyCode::Up),
+                "↓" => Some(KeyCode::Down),
                 "u/U" => Some(KeyCode::Char('u')),
                 _ if name.len() == 1 => name.chars().next().map(KeyCode::Char),
                 _ => None,

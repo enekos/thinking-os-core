@@ -1,11 +1,13 @@
 mod board;
 mod github;
+mod help;
 mod hook;
 mod mermaid;
 mod mouse;
 mod page;
 mod process;
 mod rex;
+mod theme;
 mod time;
 mod ui;
 
@@ -15,15 +17,22 @@ use std::io::{self, IsTerminal};
 
 const HELP: &str = "begira · GitHub PR reader
 
-  begira <URL | owner/repo#number | number> ...
-  begira demo       Open the offline example or print it when redirected
-  begira timeline <PR>        Commits, discussion and review requests
-  begira board <owner/repo>   Review and deployment dashboard (/ switches repository)
-  begira watch      Follow Claude Code and Codex in local Rex sessions
-  begira hook       Handle a PostToolUse event from Claude Code or Codex on stdin
+  begira <PR> ...          Read one or more pull requests
+  begira timeline <PR>     Browse commits, discussion and review requests
+  begira board owner/repo  Open the dashboard, then / to switch repositories
+  begira demo              Try an offline PR or print a preview when redirected
+  begira watch             Follow Claude Code and Codex in local Rex sessions
+  begira hook              Read an agent PostToolUse event from stdin
 
-  d diff    m diagrams    f files    c reviews    t timeline    x resolve/reopen    u/U unresolved    i CI
-  double-click a diff line to comment   R submit review\n  M merge / blockers   D draft / ready   a approve   B repository   o browser   l label   e edit   r refresh   [/] PRs   ? help   q quit";
+A PR can be a URL, owner/repo#number or a number in the current repository.
+
+  d diff         f files       m diagrams    o browser      B dashboard
+  c reviews      u/U threads   x resolve     a approve      R submit review
+  t timeline     i CI          M merge       D draft or ready
+  l labels       e edit        [/] PRs       r refresh
+
+Double-click a diff line to comment. Press ? for shortcuts or q to quit.
+Press C to switch themes. BEGIRA_THEME accepts auto (default), light or dark.";
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).take(34).collect();

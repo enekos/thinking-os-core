@@ -459,7 +459,7 @@ impl Edit {
                                     targets.bind(row(y), Click::Select(i));
                                 }
                                 lines.push(if i == *selected {
-                                    item.bg(PANEL).bold()
+                                    item.bg(FOCUS).bold()
                                 } else {
                                     item
                                 });
@@ -663,10 +663,10 @@ impl App {
                 self.notice = Some(format!("{prefix}Approved #{}", pr.number));
                 self.next_refresh = Instant::now();
             }
-        } else {
+        } else if saved {
             self.page.width = 0;
             self.top = 0;
-            if saved && !self.demo {
+            if !self.demo {
                 self.notice = Some("Saved on GitHub".into());
             }
         }

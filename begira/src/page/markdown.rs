@@ -1,5 +1,5 @@
 use super::syntax::{Syntax, wrap_code};
-use super::{BLUE, Diagrams, GOLD, GREEN, MUTED, Markdown, PANEL, Page, clean, fit};
+use super::{BLUE, Diagrams, GOLD, GREEN, MUTED, Markdown, PANEL, Page, RAIL, clean, fit};
 use ratatui::{
     style::{Modifier, Stylize},
     text::Line,
@@ -164,7 +164,7 @@ impl Page {
         }
         let width = usize::from(self.width);
         if heading && line.style.fg == Some(BLUE) && line.width() + 5 <= width {
-            line.push_span(format!("  {}", "─".repeat(width - line.width() - 2)).fg(PANEL));
+            line.push_span(format!("  {}", "─".repeat(width - line.width() - 2)).fg(RAIL));
         }
         self.wrap_indented(line, indent);
     }

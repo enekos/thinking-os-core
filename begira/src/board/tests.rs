@@ -50,7 +50,7 @@ fn load(board: &mut Board, pages: &[Value]) -> Result<()> {
     Ok(())
 }
 
-fn render(board: &Board, w: u16, h: u16) -> Result<String> {
+fn render(board: &mut Board, w: u16, h: u16) -> Result<String> {
     let mut t = Terminal::new(TestBackend::new(w, h))?;
     t.draw(|f| board.draw(f, &mut Targets::default()))?;
     Ok(t.backend()
@@ -88,7 +88,7 @@ fn accurate_paging_personal_filters_and_selection_survive_refresh() -> Result<()
     assert_eq!(list(&b), [2]);
     b.filter = Filter::Requested;
     assert!(list(&b).is_empty());
-    assert!(render(&b, 52, 10)?.contains("No PRs"));
+    assert!(render(&mut b, 52, 10)?.contains("No PRs"));
     Ok(())
 }
 
@@ -96,7 +96,7 @@ fn accurate_paging_personal_filters_and_selection_survive_refresh() -> Result<()
 fn repo_and_commit_deployments_stay_separate_and_latest_failure_wins() -> Result<()> {
     let mut b = Board::new("acme/repo");
     load(&mut b, &[page(1, json!([pr(4, "devon", false)]))])?;
-    let view = render(&b, 80, 15)?;
+    let view = render(&mut b, 80, 15)?;
     assert!(
         view.contains("✕ prod v2.1") && !view.contains("✓ prod"),
         "{view}"
@@ -108,9 +108,9 @@ fn repo_and_commit_deployments_stay_separate_and_latest_failure_wins() -> Result
     assert!(status.contains("2 open") && status.contains("1 resolved") && status.contains("CI ✓"));
     assert!(status.contains("✓dev") && !status.contains("prod"));
     b.filter = Filter::Merged;
-    assert!(render(&b, 80, 14)?.contains("✕prod"));
+    assert!(render(&mut b, 80, 14)?.contains("✕prod"));
     b.history = Some(0);
-    let log = render(&b, 68, 16)?;
+    let log = render(&mut b, 68, 16)?;
     assert!(
         log.contains("failure") && log.contains("03-20 12:06Z") && log.contains("#6"),
         "{log}"
@@ -131,12 +131,12 @@ fn no_deployments_and_permission_failures_are_distinct() -> Result<()> {
     ] {
         raw["data"]["repository"]["deployments"] = field;
         load(&mut b, &[raw.clone()])?;
-        let view = render(&b, 68, 14)?;
+        let view = render(&mut b, 68, 14)?;
         assert!(
             view.contains(expected) && view.contains("2+ open") && !view.contains(['\x1b', '\x07'])
         );
         for (w, h) in [(12, 5), (22, 7), (38, 9), (56, 12)] {
-            render(&b, w, h)?;
+            render(&mut b, w, h)?;
         }
     }
     Ok(())
@@ -165,7 +165,7 @@ fn the_default_view_keeps_three_actual_merges_below_my_open_prs() -> Result<()> 
     let mut board = Board::new("acme/repo");
     load(&mut board, &[raw])?;
     for (width, height) in [(80, 22), (46, 12), (32, 10)] {
-        let view = render(&board, width, height)?;
+        let view = render(&mut board, width, height)?;
         let (open, merged) = view
             .split_once("Latest merges")
             .context("missing pinned merges")?;
@@ -181,7 +181,7 @@ fn the_default_view_keeps_three_actual_merges_below_my_open_prs() -> Result<()> 
         }
     }
     board.filter = Filter::Merged;
-    let detail = render(&board, 80, 22)?;
+    let detail = render(&mut board, 80, 22)?;
     assert!(detail.contains("› #42 ") && detail.contains("#40 "));
     assert_eq!(detail.matches("#42 ").count(), 1);
     Ok(())
@@ -226,7 +226,7 @@ fn a_tall_pane_shows_environment_tiles_tabs_ages_and_tags() -> Result<()> {
         &mut b,
         &[page(2, json!([pr(4, "devon", false), pr(5, "sam", true)]))],
     )?;
-    let view = render(&b, 96, 30)?;
+    let view = render(&mut b, 96, 30)?;
     println!("{view}");
     for text in [
         "harbor   acme  ·  main ✓ fffffff  ·  pushed 3h ago",
@@ -251,13 +251,13 @@ fn a_tall_pane_shows_environment_tiles_tabs_ages_and_tags() -> Result<()> {
     // An annotated tag resolves to its commit. A tag of something else is skipped.
     assert_eq!(b.releases().len(), 2);
     b.show(Tab::Tags);
-    let tags = render(&b, 96, 30)?;
+    let tags = render(&mut b, 96, 30)?;
     println!("{tags}");
     assert!(tags.contains("› ◆ v2.1") && tags.contains("#6") && tags.contains("Harbor 2.1"));
     assert!(tags.contains("20 Mar 12:00 UTC") && tags.contains(" Tags 41 "));
     b.show(Tab::Deploys);
     b.next_environment();
-    let deploys = render(&b, 96, 30)?;
+    let deploys = render(&mut b, 96, 30)?;
     println!("{deploys}");
     assert_eq!(b.environment.as_deref(), Some("dev"));
     assert_eq!(b.rollouts().len(), 1);
@@ -277,7 +277,7 @@ fn tabs_tiles_and_pinned_tags_are_clickable_and_keys_cycle() -> Result<()> {
     let mut t = Terminal::new(TestBackend::new(96, 30))?;
     let mut targets = Targets::default();
     t.draw(|f| b.draw(f, &mut targets))?;
-    let view = render(&b, 96, 30)?;
+    let view = render(&mut b, 96, 30)?;
     let at = |text: &str| -> Result<(u16, u16)> {
         let (row, line) = view
             .lines()
@@ -314,7 +314,7 @@ fn slash_opens_the_repository_picker_over_the_board() -> Result<()> {
     load(&mut b, &[page(1, json!([pr(4, "devon", false)]))])?;
     b.directory = picker::Directory::with(&[("acme/harbor", false), ("acme/hull", true)]);
     b.picker = Some(picker::Picker::default());
-    let view = render(&b, 80, 20)?;
+    let view = render(&mut b, 80, 20)?;
     assert!(
         view.contains("Open repository") && view.contains("acme/harbor") && view.contains("here"),
         "{view}"
@@ -337,7 +337,7 @@ fn slash_opens_the_repository_picker_over_the_board() -> Result<()> {
     });
     assert_eq!(hit, Some(Click::Select(1)));
     b.picker = None;
-    assert!(!render(&b, 80, 20)?.contains("Open repository"));
+    assert!(!render(&mut b, 80, 20)?.contains("Open repository"));
     Ok(())
 }
 
@@ -347,13 +347,35 @@ fn a_board_without_a_catalog_says_it_is_loading() -> Result<()> {
     b.apply(data::parse(
         &json!([page(1, json!([pr(4, "devon", false)]))]).to_string(),
     )?);
-    let view = render(&b, 80, 16)?;
+    let view = render(&mut b, 80, 16)?;
     assert!(
         view.contains("Loading deployments") && view.contains("#4"),
         "{view}"
     );
     b.show(Tab::Tags);
     assert!(b.all_tags);
-    assert!(render(&b, 80, 16)?.contains("Loading…"));
+    assert!(render(&mut b, 80, 16)?.contains("Loading…"));
+    Ok(())
+}
+
+#[test]
+fn board_and_repository_picker_use_the_same_theme() -> Result<()> {
+    let mut b = Board::new("acme/harbor");
+    load(&mut b, &[page(1, json!([pr(4, "devon", false)]))])?;
+    b.directory = picker::Directory::with(&[("acme/harbor", false), ("acme/hull", false)]);
+    let mut terminal = Terminal::new(TestBackend::new(90, 28))?;
+    for theme in [Theme::Light, Theme::Dark] {
+        b.theme = theme;
+        for picker in [None, Some(picker::Picker::default())] {
+            b.picker = picker;
+            terminal.draw(|frame| b.draw(frame, &mut Targets::default()))?;
+            let buffer = terminal.backend().buffer();
+            theme.assert_readable(buffer);
+            let bg = buffer.cell((0, 0)).context("missing cell")?.bg;
+            assert!(
+                matches!(bg, ratatui::style::Color::Rgb(r, _, _) if (r > 128) == (theme == Theme::Light))
+            );
+        }
+    }
     Ok(())
 }

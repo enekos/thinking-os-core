@@ -1,5 +1,8 @@
 use super::{BLUE, Click, GOLD, GREEN, MUTED, PANEL, Page, ReviewTarget, Reviews, VIOLET, clean};
 use crate::github::reviews::{Side, Thread};
+use crate::theme::{
+    OLD_BODY, OLD_HEAD, OPEN_BODY, OPEN_HEAD, RESOLVED_BODY, RESOLVED_HEAD, REVIEW_BODY,
+};
 use ratatui::style::{Color, Stylize};
 use ratatui::text::Line;
 use std::collections::HashMap;
@@ -74,7 +77,7 @@ impl Page {
                 self.actions
                     .insert(self.rows.len() + PREVIEW_ROWS, Click::Review(target));
             }
-            self.review_card(body, accent);
+            self.review_card(body, accent, REVIEW_BODY);
         }
         self.rows.push(Line::default());
     }
@@ -128,12 +131,19 @@ impl Page {
         } else {
             (GOLD, "● Unresolved")
         };
+        let (head_bg, body_bg) = if t.is_resolved {
+            (RESOLVED_HEAD, RESOLVED_BODY)
+        } else if t.is_outdated {
+            (OLD_HEAD, OLD_BODY)
+        } else {
+            (OPEN_HEAD, OPEN_BODY)
+        };
         let collapsed = t.is_resolved && index.expanded != Some(i);
         let mut header = Line::from(vec![
             format!("┌ {state}").fg(accent).bold(),
             format!("  {}", t.location()).fg(MUTED),
         ])
-        .bg(PANEL);
+        .bg(head_bg);
         if t.is_outdated {
             header.push_span("  Outdated".fg(VIOLET));
         }
@@ -145,7 +155,7 @@ impl Page {
                 .map(|c| clean(&c.author()))
                 .unwrap_or_default();
             header.push_span(format!("  {author}").fg(BLUE));
-            header.push_span("  · c to open".fg(MUTED));
+            header.push_span("  · c to open".fg(super::FAINT));
             let start = self.rows.len();
             self.wrap(header);
             for row in start + 1..self.rows.len() {
@@ -155,7 +165,7 @@ impl Page {
         }
         self.wrap(header);
         let body = Self::thread_comments(t, self.width.saturating_sub(3).max(1));
-        self.review_card(body, accent);
+        self.review_card(body, accent, body_bg);
         if let Some(action) = t.action() {
             let at = self.rows.len() - 1;
             self.actions.insert(at, Click::Resolution(i));
@@ -205,11 +215,11 @@ impl Page {
         body
     }
 
-    fn review_card(&mut self, body: Self, accent: Color) {
+    fn review_card(&mut self, body: Self, accent: Color, background: Color) {
         for mut line in body.rows {
             line.spans.insert(0, "│  ".fg(accent));
             if line.style.bg.is_none() {
-                line = line.bg(Color::Rgb(21, 28, 41));
+                line = line.bg(background);
             }
             self.rows.push(line);
         }

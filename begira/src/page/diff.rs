@@ -1,13 +1,12 @@
 use super::syntax::{Syntax, wrap_code};
-use ratatui::style::{Color, Stylize};
+use crate::theme::{ADDED, REMOVED};
+use ratatui::style::Stylize;
 use ratatui::text::Line;
 
 use super::reviews::ReviewIndex;
 use super::{BLUE, GREEN, INK, MUTED, PANEL, Page, RED, VIOLET, clean};
 use crate::github::reviews::Side;
 
-const ADDED: Color = Color::Rgb(20, 50, 43);
-const REMOVED: Color = Color::Rgb(55, 30, 42);
 const MAX_ROWS: usize = 40_000;
 
 fn start(field: &str, sign: char) -> Option<u64> {

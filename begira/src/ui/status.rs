@@ -1,7 +1,7 @@
 use super::{App, Click, KeyCode, Load, Overlay};
 use crate::github::checks::{Check, Report, State};
 use crate::github::reviews::ThreadAction;
-use crate::page::{BLUE, GOLD, GREEN, INK, MUTED, PANEL, RED, ReviewTarget, clean};
+use crate::page::{BLUE, FOCUS, GOLD, GREEN, INK, MUTED, PANEL, RED, ReviewTarget, clean};
 use ratatui::style::{Color, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::{Frame, layout::Rect};
@@ -293,7 +293,7 @@ impl App {
             );
             let text = Line::from(format!("  │ {preview}")).fg(MUTED);
             if selected == n {
-                lines.extend([header.bg(PANEL), text.bg(PANEL)]);
+                lines.extend([header.bg(FOCUS), text.bg(FOCUS)]);
             } else {
                 lines.extend([header, text]);
             }
@@ -353,7 +353,7 @@ impl App {
                             },
                             clean(&check.name).fg(INK),
                         ]);
-                        lines.push(if selected == n { item.bg(PANEL) } else { item });
+                        lines.push(if selected == n { item.bg(FOCUS) } else { item });
                     }
                 }
             }

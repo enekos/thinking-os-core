@@ -75,7 +75,28 @@ alone. Closed and merged PRs cannot switch draft status.
 | `e` | Edit the PR description in Neovim |
 | `]` / `[`, right / left arrows | Next or previous PR |
 | `r` | Fetch the current PR again |
+| `C` | Switch between light and dark colors |
 | `?`, Esc, `q` | Show help, dismiss a panel, or quit |
+
+## Light and dark themes
+
+Begira asks the terminal for its background color once at startup (OSC 11).
+If the terminal doesn't answer, Begira checks `COLORFGBG` and defaults to dark.
+Press `C` to switch themes without losing your place. The choice follows you
+between the reader and the dashboard until you quit.
+
+To try a particular theme or force it in a terminal that doesn't report its
+background, set `BEGIRA_THEME` in the shell that starts Begira.
+
+```sh
+BEGIRA_THEME=light begira demo
+BEGIRA_THEME=dark begira demo
+```
+
+Use `BEGIRA_THEME=auto` or leave the variable unset for automatic detection.
+A nonempty `NO_COLOR` disables color output. In a short pane, press `?` and
+scroll the shortcuts with the arrow keys or mouse wheel. Esc returns to
+the same position in the PR or dashboard.
 
 ## Diagrams and code
 
@@ -298,6 +319,7 @@ release on GitHub.
 | Enter in deployment history | Read the PR that ends at the deployed commit |
 | `R` | Tags and releases. Enter opens the selected one on GitHub |
 | `/` | Search every repository you can open and switch the board to it |
+| `C` | Switch between light and dark colors |
 | `r` / `?` / `q` | Refresh, help, or return from a view and close the pane |
 
 The board counts unresolved and resolved inline threads. A `+` marks a
