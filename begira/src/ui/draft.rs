@@ -8,7 +8,7 @@ use anyhow::{Result, ensure};
 use ratatui::{
     Frame,
     layout::{Constraint, Rect},
-    style::{Color, Style, Stylize},
+    style::{Style, Stylize},
     text::Line,
     widgets::{Block, BorderType, Clear, Padding},
 };
@@ -156,7 +156,7 @@ fn comment_box(frame: &mut Frame, target: Option<Rect>, title: String, excerpt: 
     if let Some(target) = target {
         frame
             .buffer_mut()
-            .set_style(target, Style::new().bg(Color::Rgb(60, 49, 33)).bold());
+            .set_style(target, Style::new().bg(crate::theme::ANCHOR).bold());
         for y in target.top()..target.bottom() {
             frame.render_widget("▌".fg(GOLD), Rect::new(target.x - 1, y, 1, 1));
         }

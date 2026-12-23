@@ -110,6 +110,23 @@ fn demo() -> Result<App> {
     App::new(vec![Pr::parse("acme/harbor#182")?], true)
 }
 
+#[test]
+fn narrow_reader_keeps_the_diff_and_file_controls_clickable() -> Result<()> {
+    let mut app = demo()?;
+    let screen = render(&mut app, 44, 16)?;
+    let footer = screen.lines().last().context("missing footer")?;
+    assert!(
+        footer.contains("d diff") && footer.contains("f files"),
+        "{footer}"
+    );
+    click_text(&mut app, &screen, "d diff")?;
+    let diff = render(&mut app, 44, 16)?;
+    assert!(diff.contains("Changes   2 files"));
+    click_text(&mut app, &diff, "f files")?;
+    assert!(render(&mut app, 44, 16)?.contains("› src/cache.rs"));
+    Ok(())
+}
+
 fn review_body() -> Result<Load<Vec<ReviewBody>>> {
     Ok(Load::Ready(reviews::parse_bodies(
         r#"[{"data":{"repository":{"pullRequest":{"reviews":{
@@ -1253,5 +1270,64 @@ fn the_repository_name_opens_its_board_and_returns_to_the_one_that_opened_it() -
     let reviews = render(&mut app, 80, 24)?;
     click_text(&mut app, &reviews, "acme/harbor")?;
     assert!(!app.wants_board);
+    Ok(())
+}
+
+#[test]
+fn switching_themes_recolors_cached_diff_and_overlays_without_moving() -> Result<()> {
+    let mut app = demo()?;
+    render(&mut app, 80, 24)?;
+    press(&mut app, KeyCode::Char('d'))?;
+    let diff = render(&mut app, 80, 24)?;
+    let top = app.top;
+    let mut terminal = Terminal::new(TestBackend::new(80, 24))?;
+    for theme in [Theme::Light, Theme::Dark] {
+        press(&mut app, KeyCode::Char('C'))?;
+        assert_eq!(app.theme, theme);
+        assert_eq!(render(&mut app, 80, 24)?, diff);
+        assert_eq!(app.top, top);
+        for key in ['d', 'f', 'c', 't', 'i', 'l', '?'] {
+            if key != 'd' {
+                press(&mut app, KeyCode::Char(key))?;
+            }
+            terminal.draw(|frame| app.draw(frame))?;
+            let buffer = terminal.backend().buffer();
+            let bg = buffer.cell((0, 0)).context("missing cell")?.bg;
+            assert!(
+                matches!(bg, ratatui::style::Color::Rgb(r, _, _) if (r > 128) == (theme == Theme::Light))
+            );
+            theme.assert_readable(buffer);
+            if key != 'd' {
+                press(&mut app, KeyCode::Esc)?;
+            }
+        }
+    }
+    press(&mut app, KeyCode::Char('l'))?;
+    press(&mut app, KeyCode::Char('C'))?;
+    assert!(render(&mut app, 80, 24)?.contains("Find label  C"));
+    assert_eq!(app.theme, Theme::Dark);
+    Ok(())
+}
+
+#[test]
+fn help_scrolls_independently_and_reflows_on_resize() -> Result<()> {
+    let mut app = demo()?;
+    render(&mut app, 44, 12)?;
+    press(&mut app, KeyCode::Char('?'))?;
+    let small = render(&mut app, 44, 12)?;
+    assert!(small.contains("Shortcuts") && !small.contains("Edit description"));
+    click_text(&mut app, &small, "C theme")?;
+    assert_eq!(app.theme, Theme::Light);
+    let small = render(&mut app, 44, 12)?;
+    click_text(&mut app, &small, "↓ down")?;
+    assert!(render(&mut app, 44, 12)?.contains("2–10"));
+    press(&mut app, KeyCode::End)?;
+    assert!(render(&mut app, 44, 12)?.contains("Edit description"));
+    let wide = render(&mut app, 80, 24)?;
+    assert!(wide.contains("Scroll") && wide.contains("Edit description"));
+    assert!(!wide.contains("#182"));
+    click_text(&mut app, &wide, "Esc back")?;
+    assert_eq!(app.top, 0);
+    assert!(matches!(app.overlay, Overlay::None));
     Ok(())
 }

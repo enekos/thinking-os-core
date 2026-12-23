@@ -20,15 +20,9 @@ mod syntax;
 use crate::github::reviews::{ReviewBody, Thread};
 use reviews::ReviewIndex;
 
-pub(crate) const BG: Color = Color::Rgb(17, 22, 32);
-pub(crate) const PANEL: Color = Color::Rgb(29, 37, 52);
-pub(crate) const INK: Color = Color::Rgb(224, 231, 244);
-pub(crate) const MUTED: Color = Color::Rgb(146, 162, 188);
-pub(crate) const BLUE: Color = Color::Rgb(126, 187, 255);
-pub(crate) const GOLD: Color = Color::Rgb(252, 201, 126);
-pub(crate) const GREEN: Color = Color::Rgb(106, 224, 167);
-pub(crate) const RED: Color = Color::Rgb(255, 143, 156);
-pub(crate) const VIOLET: Color = Color::Rgb(190, 166, 255);
+pub(crate) use crate::theme::{
+    BG, BLUE, FAINT, FOCUS, GOLD, GREEN, INK, MUTED, PANEL, RAIL, RED, VIOLET,
+};
 
 #[derive(Clone, Debug)]
 struct Markdown;
@@ -103,14 +97,7 @@ pub(crate) fn label_color(label: &Label) -> Color {
     else {
         return BLUE;
     };
-    let [_, r, g, b] = rgb.to_be_bytes();
-    // Lift dark label colors enough to read against the slate background.
-    let lift = 110_u8.saturating_sub(g / 2 + r / 4 + b / 8);
-    Color::Rgb(
-        r.saturating_add(lift),
-        g.saturating_add(lift),
-        b.saturating_add(lift),
-    )
+    Color::from_u32(rgb)
 }
 
 type Row = Line<'static>;
@@ -405,7 +392,7 @@ impl Page {
         self.wrap_indented(line, String::new());
     }
 
-    fn wrap_indented(&mut self, line: Line<'_>, indent: String) {
+    pub(crate) fn wrap_indented(&mut self, line: Line<'_>, indent: String) {
         let width = usize::from(self.width).max(1);
         let indent = if indent.width() + 2 <= width {
             indent

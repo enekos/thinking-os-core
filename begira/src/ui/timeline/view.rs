@@ -5,7 +5,7 @@ use super::{
 };
 use crate::github::reviews::ThreadAction;
 use crate::mouse::{Click, Targets};
-use crate::page::{BLUE, GOLD, GREEN, INK, MUTED, PANEL, Page, RED, VIOLET, clean, fit};
+use crate::page::{BLUE, FOCUS, GOLD, GREEN, INK, MUTED, PANEL, Page, RED, VIOLET, clean, fit};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -108,7 +108,7 @@ impl Entry<'_> {
             line.push_span(" ".repeat(gap));
             line.push_span(date.to_owned().fg(MUTED));
         }
-        if selected { line.bg(PANEL) } else { line }
+        if selected { line.bg(FOCUS) } else { line }
     }
 
     fn preview(&self) -> String {
@@ -247,7 +247,7 @@ impl View {
                     fit(&event.preview(), room.saturating_sub(4)).fg(INK),
                 ]);
                 if i == pos {
-                    preview = preview.bg(PANEL)
+                    preview = preview.bg(FOCUS)
                 }
                 targets.bind(at(y + 1), Click::Select(i));
                 frame.render_widget(preview, at(y + 1));
@@ -314,7 +314,7 @@ impl ReviewRequest {
             );
             line.push_span(format!("  {}", choice.status).fg(MUTED));
             if i == self.selected {
-                line = line.bg(PANEL).bold()
+                line = line.bg(FOCUS).bold()
             }
             if !self.sending() {
                 targets.bind(at(y), Click::Select(i));

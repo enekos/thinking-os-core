@@ -2,7 +2,7 @@ use super::{
     Board, Card, Click, KeyCode, TABS, Tab, Tag, Targets,
     data::{Deployment, Merge, Snapshot, latest},
 };
-use crate::page::{BG, BLUE, GOLD, GREEN, INK, MUTED, PANEL, RED, VIOLET, clean, fit};
+use crate::page::{BG, BLUE, FOCUS, GOLD, GREEN, INK, MUTED, PANEL, RAIL, RED, VIOLET, clean, fit};
 use crate::time;
 use ratatui::{
     Frame,
@@ -201,7 +201,7 @@ fn merge_row(merge: &Merge, viewer: &str, width: usize) -> Row {
 fn divider(label: &str, counter: &str, width: usize) -> Row {
     let mut section = Line::from(format!(" {label} ").fg(BLUE).bold());
     let gap = width.saturating_sub(section.width() + counter.width() + 2);
-    section.push_span("─".repeat(gap).fg(PANEL));
+    section.push_span("─".repeat(gap).fg(RAIL));
     section.push_span(format!(" {counter} ").fg(MUTED));
     section
 }
@@ -227,7 +227,7 @@ fn deployment_row(d: &Deployment, pull: Option<&Card>, width: usize, selected: b
     let room = width.saturating_sub(row.width() + when.width() + 2);
     pull_note(&mut row, pull, room);
     right(&mut row, width, when.fg(MUTED));
-    if selected { row.bg(PANEL) } else { row }
+    if selected { row.bg(FOCUS) } else { row }
 }
 
 /// The PR a tag or deployment ends at, in whatever room the row has left.
@@ -301,7 +301,7 @@ fn tag_row(
         row.push_span(" ".repeat(gap));
         row.spans.extend(tail.spans);
     }
-    if selected { row.bg(PANEL) } else { row }
+    if selected { row.bg(FOCUS) } else { row }
 }
 
 fn name_width(tags: &[Tag], width: usize) -> usize {
@@ -331,7 +331,7 @@ fn tile(
     };
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(if focused { color } else { PANEL }))
+        .border_style(Style::new().fg(if focused { color } else { RAIL }))
         .title(title);
     frame.render_widget(block, area);
     let line = |y| Rect::new(area.x + 2, area.y + y, area.width.saturating_sub(4), 1);
@@ -522,15 +522,20 @@ impl Board {
         4
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame, targets: &mut Targets) {
-        self.draw_board(frame, targets);
-        let area = frame.area();
-        if let Some(picker) = &self.picker
-            && area.height > 2
-        {
-            let rect = Rect::new(0, 1, area.width, area.height - 1);
-            picker.draw(frame, rect, &self.directory, &self.repo, targets);
+    pub(super) fn draw(&mut self, frame: &mut Frame, targets: &mut Targets) {
+        if let Some(help) = &mut self.help {
+            help.draw(frame, targets, crate::help::BOARD);
+        } else {
+            self.draw_board(frame, targets);
+            let area = frame.area();
+            if let Some(picker) = &self.picker
+                && area.height > 2
+            {
+                let rect = Rect::new(0, 1, area.width, area.height - 1);
+                picker.draw(frame, rect, &self.directory, &self.repo, targets);
+            }
         }
+        self.theme.paint(frame.buffer_mut());
     }
 
     fn draw_board(&self, frame: &mut Frame, targets: &mut Targets) {
@@ -590,37 +595,6 @@ impl Board {
         }
         right(&mut header, width, sync);
         frame.render_widget(header, row(0));
-        if self.help {
-            targets.clear();
-            targets.bind(area, Click::Key(KeyCode::Esc));
-            let help = [
-                "  ↑↓ j/k    Select a row",
-                "  ←→ h/l    Next or previous tab",
-                "  1 – 6     Open, mine, requested, merged, deploys, tags",
-                "  Enter     Read PR and diff, or open a release",
-                "  c         Comments and reviews",
-                "  T         Timeline and review requests",
-                "  a, y      Approve in PR or comments",
-                "  o         Open on GitHub",
-                "  m / v     Mine / review requested",
-                "  t / Tab   Open / recently merged",
-                "  d         Deployment history · e one environment",
-                "  R         Tags and releases",
-                "  /         Open another repository",
-                "  r         Refresh now",
-                "  q         Back or close this pane",
-                "  ◷ age     Time since the PR was opened",
-                "  ● open    ✓ resolved   + partial count",
-                "  ✓ pass    ✕ fail   ◷ queued   ◉ running",
-                "  ○ inactive   – no reported status",
-                "  ◆ release   ◇ tag without a release",
-            ];
-            for (y, key) in (1..area.height - 1).zip(help) {
-                frame.render_widget(key.fg(INK), row(y));
-            }
-            frame.render_widget("Any key to go back".fg(BLUE), row(area.height - 1));
-            return;
-        }
         let Some(data) = &self.snapshot else {
             let text = self
                 .message
@@ -781,7 +755,7 @@ impl Board {
                         let merged = tab == Tab::Merged;
                         let title = card_heading(c, selected, width, &data.viewer, !merged);
                         let state = card_status(c, &data.viewer, merged, width);
-                        let bg = if selected { PANEL } else { BG };
+                        let bg = if selected { FOCUS } else { BG };
                         frame.render_widget(title.bg(bg), row(y));
                         frame.render_widget(state.bg(bg), row(y + 1));
                         targets.bind(row(y + 1), Click::Select(i));

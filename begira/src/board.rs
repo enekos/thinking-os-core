@@ -18,6 +18,7 @@ use crate::hook::Listener;
 use crate::mouse::{Click, Targets};
 use crate::process::Request;
 use crate::rex::Inbox;
+use crate::theme::Theme;
 use crate::ui;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -60,6 +61,7 @@ struct Pending {
 #[derive(Debug)]
 struct Board {
     repo: String,
+    theme: Theme,
     snapshot: Option<Snapshot>,
     /// `None` until the first catalog response.
     catalog: Option<Catalog>,
@@ -73,7 +75,7 @@ struct Board {
     directory: picker::Directory,
     browser: Option<Request>,
     next: Instant,
-    help: bool,
+    help: Option<crate::help::Help>,
     message: Option<String>,
     filter: Filter,
     selected: usize,
@@ -89,6 +91,7 @@ impl Board {
     fn new(repo: &str) -> Self {
         Self {
             repo: repo.into(),
+            theme: Theme::default(),
             snapshot: None,
             catalog: None,
             details: None,
@@ -100,7 +103,7 @@ impl Board {
             directory: picker::Directory::default(),
             browser: None,
             next: Instant::now(),
-            help: false,
+            help: None,
             message: None,
             filter: Filter::Open,
             selected: 0,
@@ -238,7 +241,7 @@ impl Board {
         self.request = None;
         self.catalog_request = None;
         self.details_request = None;
-        ui::inspect(terminal, pr, start, listener)?;
+        ui::inspect(terminal, pr, start, listener, &mut self.theme)?;
         if self.nested {
             execute!(io::stdout(), SetTitle(&self.repo))?;
         }
@@ -442,6 +445,7 @@ impl Board {
     fn switch(&mut self, repo: String) {
         let mut next = Self::new(&repo);
         next.nested = self.nested;
+        next.theme = self.theme;
         next.directory = std::mem::take(&mut self.directory);
         *self = next;
         if io::stdout().is_terminal() {
@@ -502,8 +506,18 @@ impl Board {
             }
             return Ok(true);
         }
-        if self.help || key == KeyCode::Char('?') {
-            self.help = !self.help;
+        if key == KeyCode::Char('C') {
+            self.theme.toggle();
+            return Ok(true);
+        }
+        if let Some(help) = &mut self.help {
+            if !help.key(key) {
+                self.help = None;
+            }
+            return Ok(true);
+        }
+        if key == KeyCode::Char('?') {
+            self.help = Some(crate::help::Help::default());
             return Ok(true);
         }
         if key == KeyCode::Char('/') {
@@ -738,12 +752,16 @@ pub(crate) fn nested(
     repo: &str,
     listener: Option<&Listener>,
     inbox: Option<&Inbox>,
+    theme: &mut Theme,
 ) -> Result<Vec<Pr>> {
     let mut board = Board::new(repo);
     board.nested = true;
+    board.theme = *theme;
     board.restore();
     execute!(io::stdout(), SetTitle(repo))?;
-    board.run(terminal, listener, inbox)
+    let result = board.run(terminal, listener, inbox);
+    *theme = board.theme;
+    result
 }
 
 pub(crate) fn run(repo: &str) -> Result<()> {
@@ -755,10 +773,12 @@ pub(crate) fn run(repo: &str) -> Result<()> {
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "Open the board in an interactive terminal"
     );
+    let theme = Theme::detect();
     ratatui::run(|terminal| {
         let _mouse = ui::Mouse::capture()?;
         let listener = Listener::bind().ok();
         let mut board = Board::new(repo);
+        board.theme = theme;
         board.restore();
         board.run(terminal, listener.as_ref(), None).map(drop)
     })

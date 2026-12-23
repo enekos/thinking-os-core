@@ -1,6 +1,7 @@
 //! Highlight the original line before wrapping it. Old and new hunk lines
 //! must never share multiline comment or string state.
 use super::{BLUE, GOLD, GREEN, INK, MUTED, RED, VIOLET};
+use crate::theme::{CYAN, PINK};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use std::sync::LazyLock;
@@ -243,12 +244,12 @@ impl Syntax {
                 TokOpt::Some(text, kind) => match kind.as_str() {
                     "keyword" | "tag" | "macro" => text.fg(VIOLET).bold(),
                     "function" | "key" | "header" | "heading" | "link" => text.fg(BLUE),
-                    "struct" | "namespace" | "reference" => text.fg(Color::Rgb(112, 218, 228)),
+                    "struct" | "namespace" | "reference" => text.fg(CYAN),
                     "string" | "character" | "insertion" => text.fg(GREEN),
                     "digit" | "boolean" | "attribute" => text.fg(GOLD),
                     "comment" => text.fg(MUTED).italic(),
                     "deletion" => text.fg(RED),
-                    "operator" => text.fg(Color::Rgb(244, 162, 193)),
+                    "operator" => text.fg(PINK),
                     _ => text.fg(INK),
                 },
             })
@@ -479,7 +480,6 @@ mod tests {
 
     #[test]
     fn components_switch_between_script_style_and_markup() {
-        let cyan = Color::Rgb(112, 218, 228);
         let mut svelte = Syntax::file("src/routes/+page.svelte");
         let open = kinds(&mut svelte, "<script lang=\"ts\">");
         assert!(
@@ -505,7 +505,7 @@ mod tests {
             "  <Row on:click={open} class=\"wide\" {item} />",
         );
         assert!(
-            has(&tag, "Row", cyan) && has(&tag, "on:click", BLUE),
+            has(&tag, "Row", CYAN) && has(&tag, "on:click", BLUE),
             "{tag:?}"
         );
         assert!(
@@ -542,42 +542,40 @@ mod tests {
         kinds(&mut astro, "---");
         let page = kinds(&mut astro, "<Layout title=\"Home\"><slot /></Layout>");
         assert!(
-            has(&page, "Layout", cyan) && has(&page, "slot", VIOLET),
+            has(&page, "Layout", CYAN) && has(&page, "slot", VIOLET),
             "{page:?}"
         );
     }
 
     #[test]
     fn zin_reads_declarations_connectives_and_types() {
-        let cyan = Color::Rgb(112, 218, 228);
-        let pink = Color::Rgb(244, 162, 193);
         let mut zin = Syntax::file("examples/account.zin");
         let system = kinds(&mut zin, "system \"Bank account\" # the model");
         assert!(has(&system, "system", VIOLET) && has(&system, "\"Bank account\"", GREEN));
         assert!(has(&system, "# the model", MUTED), "{system:?}");
         let field = kinds(&mut zin, "  status: one of open, closed initially open");
         assert!(
-            has(&field, "status", BLUE) && has(&field, "one of", cyan),
+            has(&field, "status", BLUE) && has(&field, "one of", CYAN),
             "{field:?}"
         );
-        assert!(has(&field, "initially", pink), "{field:?}");
+        assert!(has(&field, "initially", PINK), "{field:?}");
         let action = kinds(&mut zin, "action deposit(amount: 1..5)");
         assert!(
             has(&action, "action", VIOLET) && has(&action, "deposit", BLUE),
             "{action:?}"
         );
         assert!(
-            has(&action, "1", GOLD) && has(&action, "..", pink),
+            has(&action, "1", GOLD) && has(&action, "..", PINK),
             "{action:?}"
         );
         let guard = kinds(&mut zin, "  only when balance + amount <= 20");
         assert!(
-            has(&guard, "only when", VIOLET) && has(&guard, "<=", pink),
+            has(&guard, "only when", VIOLET) && has(&guard, "<=", PINK),
             "{guard:?}"
         );
         let effect = kinds(&mut zin, "  status is closed implies balance is 0");
         assert!(
-            has(&effect, "is", pink) && has(&effect, "implies", pink),
+            has(&effect, "is", PINK) && has(&effect, "implies", PINK),
             "{effect:?}"
         );
     }

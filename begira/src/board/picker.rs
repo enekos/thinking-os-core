@@ -4,7 +4,7 @@
 use super::store::{self, Part};
 use crate::github::{Pr, REPO, pages, valid_repo};
 use crate::mouse::{Click, Targets};
-use crate::page::{BG, BLUE, GOLD, GREEN, INK, MUTED, PANEL, fit};
+use crate::page::{BG, BLUE, FOCUS, GOLD, GREEN, INK, MUTED, fit};
 use crate::process::Request;
 use crate::time;
 use anyhow::{Context, Result};
@@ -266,7 +266,7 @@ impl Picker {
         for (y, (i, repo)) in (1..=rows).zip(hits.iter().enumerate().skip(start)) {
             let selected = i == self.selected;
             let row = entry(repo, &query, current, selected, width);
-            frame.render_widget(if selected { row.bg(PANEL) } else { row }, line(y));
+            frame.render_widget(if selected { row.bg(FOCUS) } else { row }, line(y));
             targets.bind(line(y), Click::Select(i));
         }
         if hits.is_empty() {

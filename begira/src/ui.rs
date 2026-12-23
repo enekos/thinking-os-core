@@ -24,17 +24,20 @@ use ratatui::crossterm::{
     terminal::SetTitle,
 };
 use ratatui::layout::Rect;
-use ratatui::style::{Style, Stylize};
+use ratatui::style::Stylize;
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Clear};
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::github::{Details, Pr};
 use crate::hook::Listener;
 use crate::mouse::{Click, Targets};
-use crate::page::{BG, BLUE, Diagrams, GREEN, INK, MUTED, PANEL, Page, RED, ReviewTarget, Reviews};
+use crate::page::{
+    BG, BLUE, Diagrams, FOCUS, GREEN, INK, MUTED, PANEL, Page, RED, ReviewTarget, Reviews,
+};
 use crate::process::Request;
 use crate::rex::Inbox;
+use crate::theme::Theme;
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Debug)]
@@ -82,7 +85,7 @@ impl<T> Load<T> {
 enum Overlay {
     #[default]
     None,
-    Help,
+    Help(crate::help::Help),
     Files(usize),
     Reviews(usize),
     Checks(usize),
@@ -104,6 +107,7 @@ impl Overlay {
 
 #[derive(Debug)]
 struct App {
+    theme: Theme,
     prs: Vec<Pr>,
     from_board: bool,
     selected: usize,
@@ -133,6 +137,7 @@ impl App {
     fn new(prs: Vec<Pr>, demo: bool) -> Result<Self> {
         let pr = prs.first().context("Missing pull request")?;
         Ok(Self {
+            theme: Theme::default(),
             pending_review: pr.review_id.map(|id| id.to_string()),
             data: PullData::new(pr, demo)?,
             refreshing: None,
@@ -285,6 +290,7 @@ impl App {
                 bar,
             );
         }
+        self.theme.paint(frame.buffer_mut());
     }
 
     fn reflow(&mut self, width: u16) {
@@ -347,6 +353,10 @@ impl App {
 
     fn draw_content(&mut self, frame: &mut Frame) {
         self.targets.clear();
+        if let Overlay::Help(help) = &mut self.overlay {
+            help.draw(frame, &mut self.targets, crate::help::READER);
+            return;
+        }
         let area = frame.area();
         frame.render_widget(Block::default().bg(BG).fg(INK), area);
         if area.width < 16 || area.height < 5 {
@@ -538,26 +548,36 @@ impl App {
             footer.push_span("  ");
         }
         let remaining = usize::from(width).saturating_sub(footer.width());
+        // Keep the shortcuts fixed when the scroll percentage gains a digit.
+        let progress = (self.top * 100)
+            .checked_div(max)
+            .filter(|_| remaining >= 12);
+        let room = remaining.saturating_sub(if progress.is_some() { 5 } else { 0 });
         let keys = [
-            "o browser  d diff  f files  c reviews  t timeline  a approve  u next  i CI  l labels  e edit  ?  q",
-            "o browser  d diff  f files  c reviews  t timeline  a approve  u next  l  e  ?",
-            "o browser  d diff  f files  c reviews  t timeline  a approve  u next  ?",
-            "o browser  d diff  c reviews  t timeline  a approve  i CI  ?",
-            "o browser  c reviews  t timeline  a approve  ?",
-            "o browser  c  t timeline  a approve  ?",
-            "o  c  t timeline  a approve  ?",
-            "o  c  t time  a  ?",
-            "o browser  ?",
+            "o browser  d diff  f files  c reviews  t timeline  i CI  a approve  u next  l labels  e edit  C theme  ? help  q quit",
+            "o browser  d diff  f files  c reviews  t timeline  i CI  a approve  u next  ? help",
+            "o browser  d diff  f files  c reviews  t timeline  i CI  a approve  ? help",
+            "o browser  d diff  f files  c reviews  t timeline  i CI  a approve  ?",
+            "d diff  f files  c reviews  t timeline  i CI  a approve  ?",
+            "o browser  d diff  f files  c  t  i  a approve  ?",
+            "o browser  d diff  f files  a approve  ?",
+            "d diff  f files  c  t  i  a approve  ?",
+            "d diff  f files  c  i  a approve  ?",
+            "d diff  f files  c  i  ?",
+            "d diff  f files  ?",
+            "d  f  c  i  ?",
+            "d  f  ?",
+            "?",
         ]
         .into_iter()
-        .find(|line| line.len() <= remaining)
-        .unwrap_or("o  ?");
+        .find(|line| line.len() <= room)
+        .unwrap_or("");
         let w = u16::try_from(remaining).unwrap_or_default();
         let shortcuts = Rect::new(bar.right() - w, bar.y, w, 1);
         footer
             .spans
             .extend(self.targets.shortcuts(shortcuts, keys).spans);
-        if let Some(percent) = (self.top * 100).checked_div(max) {
+        if let Some(percent) = progress {
             let pos = format!("{percent}%");
             let gap = usize::from(width).saturating_sub(footer.width() + pos.len());
             if gap > 0 {
@@ -573,20 +593,6 @@ impl App {
         if matches!(self.overlay, Overlay::Draft(_)) {
             self.targets.clear();
             self.draw_draft(frame, width, margin, comment_area);
-            return;
-        }
-        if matches!(self.overlay, Overlay::Help) {
-            self.targets.clear();
-            self.targets.bind(area, Click::Key(KeyCode::Esc));
-            let popup = area.centered(
-                ratatui::layout::Constraint::Max(47),
-                ratatui::layout::Constraint::Max(27),
-            );
-            frame.render_widget(Clear, popup);
-            frame.render_widget(Paragraph::new(
-                "  j k  ↑ ↓    Scroll\n  Space b     Page down / up\n  g G         Start / end\n  o           Open PR in browser\n  B           Repository PRs, deploys, tags\n  d           Diff / description\n  m           Expand Mermaid diagram\n  f           Choose file\n  n p         Next / previous file\n  c           Reviews and inline threads\n  t           Timeline and review requests\n  a           Approve PR (also in reviews)\n  D           Draft / ready for review\n  M           Merge or see blockers\n  u U         Next / previous unresolved\n  x           Resolve / reopen thread\n  Double-click a diff line to comment\n  R           Submit pending review\n  i           CI checks\n  l           Add a label\n  e           Edit description\n  ] [         Next / previous PR\n  r           Refresh\n  ? Esc       Close help\n  q           Quit")
-                .wrap(Wrap{trim:false}).style(Style::new().fg(INK).bg(PANEL))
-                .block(Block::bordered().title(" Begira · Shortcuts ").border_style(Style::new().fg(BLUE))),popup);
         }
     }
 
@@ -636,7 +642,7 @@ impl App {
             line.push_span(add.fg(GREEN));
             line.push_span(del.fg(RED));
             if i == selected {
-                line = line.bg(PANEL).bold();
+                line = line.bg(FOCUS).bold();
             }
             frame.render_widget(line, row(y));
             self.targets.bind(row(y), Click::Select(i));
@@ -757,6 +763,10 @@ impl App {
 
     fn key(&mut self, key: KeyCode) -> Result<bool> {
         self.notice = None;
+        if key == KeyCode::Char('C') && !self.overlay.editing() {
+            self.theme.toggle();
+            return Ok(true);
+        }
         if matches!(self.overlay, Overlay::Draft(_)) {
             self.draft_key(key)?;
             return Ok(true);
@@ -777,8 +787,10 @@ impl App {
             self.open_pr();
             return Ok(true);
         }
-        if matches!(self.overlay, Overlay::Help) {
-            self.overlay = Overlay::None;
+        if let Overlay::Help(help) = &mut self.overlay {
+            if !help.key(key) {
+                self.overlay = Overlay::None;
+            }
             return Ok(true);
         }
         if key == KeyCode::Char('x')
@@ -896,7 +908,7 @@ impl App {
                 );
             }
             KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
-            KeyCode::Char('?') => self.overlay = Overlay::Help,
+            KeyCode::Char('?') => self.overlay = Overlay::Help(crate::help::Help::default()),
             KeyCode::Char('c') => {
                 let selected = self
                     .review_focus
@@ -994,7 +1006,8 @@ impl App {
                 && let Some(repo) = self.prs.get(self.selected).map(|pr| pr.repo.clone())
             {
                 // Mentions that arrive while the board is open come back here.
-                let mentioned = crate::board::nested(terminal, &repo, pushes, inbox.as_ref())?;
+                let mentioned =
+                    crate::board::nested(terminal, &repo, pushes, inbox.as_ref(), &mut self.theme)?;
                 self.receive(mentioned)?;
                 self.next_refresh = Instant::now();
                 previous.clear();
@@ -1122,12 +1135,15 @@ pub(crate) fn inspect(
     pr: Pr,
     start: Start,
     pushes: Option<&Listener>,
+    theme: &mut Theme,
 ) -> Result<()> {
     let mut app = App::new(vec![pr], false)?;
+    app.theme = *theme;
     app.from_board = true;
     app.start_at(start);
     // The board owns mouse capture for the entire terminal session.
     let result = app.run(terminal, None, pushes);
+    *theme = app.theme;
     execute!(io::stdout(), SetTitle(""))?;
     result
 }
@@ -1135,6 +1151,7 @@ pub(crate) fn inspect(
 pub(crate) fn run(prs: Vec<Pr>, inbox: Option<Inbox>, demo: bool, start: Start) -> Result<()> {
     let mut app = App::new(prs, demo)?;
     app.start_at(start);
+    app.theme = Theme::detect();
     ratatui::run(|terminal| {
         let _mouse = Mouse::capture()?;
         let pushes = if demo { None } else { Listener::bind().ok() };
