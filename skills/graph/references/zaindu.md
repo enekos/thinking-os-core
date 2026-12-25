@@ -1,7 +1,7 @@
 # zaindu — the graph reacts to GitHub and Linear
 
 **zaindu** (Basque: *to watch over*; `tools/src/watch/`) turns GitHub state
-changes into graph input. A timer runs `scripts/zaindu-poll.sh` every 5
+changes into graph input. A timer runs `scripts/zaindu-poll.sh` every 15
 minutes — a systemd user timer on Linux (`thinking-os-zaindu.timer`), launchd
 on macOS. It is read-only against GitHub and Linear, writes nothing outside the
 wiki, and sends no notifications.

@@ -1,6 +1,6 @@
 ---
 name: graph
-description: Operate the thinking-os knowledge graph and task graphs. Use when asked to build/rebuild the graph, query what connects to something, add or retype relations, check graph health, audit a page's edges, or design how agents fan out over a piece of work. Covers both halves of graph engineering — knowledge graph (ontology, extraction from pages/git/GitHub, fusion, serving) and task graph (diamond, stop rule, human gate). Triggers on "/graph", "rebuild the graph", "what depends on X", "why is X reachable", "retype the links", "graph health", "is this work splittable".
+description: Query, edit or check the thinking-os knowledge graph. Use to rebuild it, see what connects to or depends on a node, add or retype relationships, read graph health, or record tasks, attempts and tests as code memory.
 ---
 
 # graph — the thinking-os graph

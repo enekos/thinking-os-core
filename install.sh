@@ -374,7 +374,7 @@ elif [ "$(uname -s)" = "Darwin" ]; then
   render "$CORE/deploy/launchd/com.thinking-os.zaindu.plist" "$plist"
   launchctl unload "$plist" 2>/dev/null || true
   launchctl load "$plist"
-  SUMMARY+=("timer        ok   launchd com.thinking-os.zaindu, every 5 min")
+  SUMMARY+=("timer        ok   launchd com.thinking-os.zaindu, every 15 min")
   for other in "$HOME"/Library/LaunchAgents/*.plist; do
     [ "$other" = "$plist" ] && continue
     if grep -q -F "$WIKI/" "$other" 2>/dev/null; then
@@ -395,10 +395,10 @@ elif systemctl --user show-environment >/dev/null 2>&1; then
     note "linger is off: the timer only runs while you are logged in."
     note "for a headless box: sudo loginctl enable-linger $USER"
   fi
-  SUMMARY+=("timer        ok   systemd thinking-os-zaindu.timer, every 5 min")
+  SUMMARY+=("timer        ok   systemd thinking-os-zaindu.timer, every 15 min")
 else
   note "no systemd user session — poll by cron instead:"
-  note "*/5 * * * * $WIKI/scripts/zaindu-poll.sh"
+  note "*/15 * * * * $WIKI/scripts/zaindu-poll.sh"
   SUMMARY+=("timer        !!   no systemd user session; use cron")
 fi
 

@@ -4,7 +4,7 @@
 # scripts/autocommit.sh commits generated views and the index hourly.
 #
 # Scheduled by install.sh: a systemd user timer on Linux, launchd on macOS,
-# every 5 minutes.
+# every 15 minutes.
 set -uo pipefail
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
