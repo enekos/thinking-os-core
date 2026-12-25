@@ -1,6 +1,7 @@
 ---
 name: lint
 description: Health-check the thinking-os — read the graph's health view, then find what the graph cannot compute: contradictions between pages, claims git contradicts, concepts mentioned but never written, active projects with empty Next up, stale frontmatter. Report findings and propose fixes. Triggers on "/lint", "health-check the wiki", "the wiki feels off".
+disable-model-invocation: true
 ---
 
 # /lint

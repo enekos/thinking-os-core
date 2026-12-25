@@ -1,6 +1,7 @@
 ---
 name: synthesis
 description: Aggressively compact logs and noise across the thinking-os — fold old log.md entries into dense weekly/monthly summaries, trim bloated "Recent log" sections on project pages, collapse resolved Open questions, merge duplicate bullets. Cut hard; raw signal survives in sources/ and git. Triggers on "/synthesis", "compact the log", "the wiki feels noisy".
+disable-model-invocation: true
 ---
 
 # /synthesis

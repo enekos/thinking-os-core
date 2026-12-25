@@ -1,6 +1,7 @@
 ---
 name: setup
 description: Install or upgrade thinking-os-core on this machine using published binaries — preflight git, authenticated gh, curl, and timers; create or update the wiki, link skills, and verify the installation. No Rust toolchain is needed. Triggers on "/setup", "install thinking-os", "set up the wiki on this machine", "upgrade thinking-os".
+disable-model-invocation: true
 ---
 
 # /setup

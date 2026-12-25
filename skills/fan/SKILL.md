@@ -1,6 +1,7 @@
 ---
 name: fan
 description: Design and run a task graph for a piece of work — find where it splits into pieces that never read each other's results, draw the graph, fan out only that, verify in a separate context, own the merge. May conclude the work should stay with one agent. Triggers on "/fan <work>", "fan this out", "is this work splittable", "parallelize this".
+disable-model-invocation: true
 ---
 
 # /fan <work>

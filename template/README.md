@@ -45,7 +45,7 @@ approaches and why; test pages record exact commands and exit codes. Run
 `sare build local` to rebuild pages plus git history without network access.
 No diffs or agent transcripts are indexed.
 
-Every five minutes zaindu records PR and issue transitions in
+Every 15 minutes zaindu records PR and issue transitions in
 `graph/events.sqlite3`. Run `zaindu events --subject 'gh:acme/app#42'`
 for one timeline. Back up this database separately from Git.
 

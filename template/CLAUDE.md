@@ -1,132 +1,45 @@
 # thinking-os — operating schema
 
-This directory is the owner's **personal thinking OS**: a knowledge graph the
-LLM maintains on their behalf, holding projects, decisions and context. Nodes
-are markdown pages; edges are typed, dated and sourced. The LLM writes; the
-owner reads, curates and asks questions.
-
-Read this before touching anything here. The schema is `graph/ontology.yaml`;
-the operations, the viewer (ikusi), the event watcher (zaindu) and the code
-live in the **`graph` skill** — load it before building, querying or changing
-the pipeline. The engine lives in the separate **thinking-os-core** repo; this
-directory is data only.
-
-This file loads into every session started here — keep it short. Detail
-belongs in a skill reference.
+The owner's personal knowledge graph. Pages are markdown nodes, edges are
+typed and sourced. The LLM writes; the owner reads and asks. This directory is
+data only; the engine is the **thinking-os-core** repo.
+This file loads into every session: keep it short, detail belongs in a skill.
 
 ## Layout
 
 ```
-CLAUDE.md  README.md  Makefile  os.yaml (me.github, github_issues, linear)  log.md (append-only)  index.md (GENERATED)
-graph/      ontology.yaml · claims.sqlite3 (authored relationships, tracked)
-            graph.sqlite3 (local graph + source snapshots) · events.sqlite3 (local history and inbox)
-            views/ (GENERATED)
-projects/ tasks/ attempts/ tests/       project + coding-memory node bodies
-concepts/ decisions/ people/            curated knowledge node bodies
-briefings/  past /today output       sources/  IMMUTABLE ingested material
-scripts/    zaindu-poll.sh (timer, every 5 min), autocommit.sh (hourly)
+projects/ tasks/ attempts/ tests/ concepts/ decisions/ people/   pages
+sources/  immutable ingested material     briefings/  past /today output
+graph/    ontology.yaml (schema) · claims.sqlite3 (relationships, tracked) · views/ (generated)
+log.md    append-only     index.md  generated     output/ reports/  gitignored scratch
 ```
-
-`output/` and `reports/` are gitignored agent scratch — file the conclusion
-into a page, not the evidence.
 
 ## Rules
 
-- Keep all relationships in SQLite. Use `sare edge list PAGE`, `sare edge add PAGE REL TARGET`
-  or `sare edge remove PAGE REL TARGET`. Use the relative page path if slugs overlap.
-  Commit `graph/claims.sqlite3` with the pages. Never edit generated reports or the index.
-- Run `sare build pages` after edits, `sare build local` for git and code memory,
-  or `sare build` to include remote sources. Use `sare hop NODE -d 2` or
-  `sare why NODE` to inspect the graph.
+- **Never read `index.md` or `graph/views/work.md` whole.** Use `sare today`,
+  `sare hop NODE -d 2`, `sare why NODE` or `grep`.
+- Never edit `index.md` or `graph/views/`; they are generated. Run
+  `sare build pages` after edits, `sare build local` to add git and code
+  memory, or `sare build` to add remote sources.
+- Relationships live in SQLite: `sare edge list|add|remove PAGE REL TARGET`.
+  Commit `graph/claims.sqlite3` with the pages.
+- Use a precise verb or none: if unsure, leave a `[[link]]` in the body. Never
+  create `MENTIONS`. Decisions and sources are immutable; a revised decision is
+  a new page that `SUPERSEDES` the old one.
+- Before writing a task, attempt or test page, read the `graph` skill's
+  `references/code-memory.md` and copy the folder's `_example.md`.
+- File conclusions into pages. Delete raw dumps from `output/` when the report
+  is done, anything with private data first.
+- Trust git over the graph, and the graph over a page. Unknown → `status: unknown`.
+- Terse pages: bullets, state over story. Do the bookkeeping silently.
+- Commit small, only your own pages. Inbox: `zaindu proposals [--add TEXT | --done ID]`.
 
-### Page frontmatter
+Page frontmatter: `title`, one-line `summary`, `type`, `updated: YYYY-MM-DD`;
+projects add `status` (active | blocked | dormant | done | unknown) and `path`.
 
-```yaml
----
-title: <human-readable title>
-summary: "<one line — the ONLY copy; index.md is generated from it>"
-type: project | task | attempt | test | concept | decision | person | source | briefing
-status: active | blocked | dormant | done | unknown   # projects
-updated: YYYY-MM-DD
-path: <local repo path>                                # projects
----
-```
+Log header: `## [2026-11-17] ingest | <title> → concepts/x.md, projects/y.md`
 
-Add a dependency with `sare edge add my-app DEPENDS_ON my-lib`.
-Cite evidence with `sare edge add my-app EVIDENCED_BY source-slug`.
+## Before coding, reviewing or designing
 
-### Edges — in order of damage when broken
-
-1. **A precise verb or nothing.** No `RELATED_TO` exists. Can't tell
-   `DEPENDS_ON` from `PART_OF`? Read both pages; still unsure → leave a
-   `[[link]]` in the body. An honest untyped link beats a wrong typed one.
-2. **Direction is meaning.** A decision `DECIDES` a project; no back-link —
-   traversal goes both ways already.
-3. **`MENTIONS` is deprecated.** Never create one.
-4. **Decisions are immutable.** A revision is a new decision that `SUPERSEDES`.
-5. **Sources are immutable.** The provenance floor.
-
-### Code memory
-
-- Copy `tasks/_example.md`, `attempts/_example.md`, `tests/_example.md`; never
-  edit the underscore examples into real records.
-- Projects keep the latest 20 non-merge commits by default (`history: N`).
-- Use `sare edge add TASK project PROJECT`, `sare edge add TASK commits SHA`
-  and optionally `sare edge add TASK issue ISSUE-ID`. Use `sare edge add ATTEMPT task TASK`
-  or `sare edge add TEST task TASK` and `sare edge add TEST commit SHA`.
-  These references retain relevant commits beyond the default window.
-- `TESTS` records an execution; only `passed` + `exit_code: 0` earns `VERIFIES`.
-  Rejected attempts need a concise `rejection:`.
-- No diffs, commit bodies, tool calls, or transcripts. Run `sare build local`.
-- A finished task can have `concepts` and `why` claims. Sare emits
-  `EXEMPLIFIES` only when it is merged, test-verified and small. Nominate
-  rarely — the rubric is in the graph skill's `references/code-memory.md`.
-
-## Library and stack
-
-`concepts/library.md` is the engineering shelf — read the page **before** the task:
-
-- Rust → `concepts/rust-style-guide.md` · TypeScript/Svelte → `concepts/ts-architecture.md`
-- Rust types/API → `concepts/rust-type-driven-design.md` · Rust resources/concurrency → `concepts/rust-resource-and-concurrency-patterns.md`
-- TypeScript domain → `concepts/typescript-domain-patterns.md` · async/resilience → `concepts/typescript-async-and-resilience-patterns.md`
-- Test design or a bug fix → `concepts/verification-patterns.md`
-- Code review, architecture checks, or quality gates → `concepts/architecture-fitness-and-quality-gates.md`
-- LLM feature, agent harness, benchmark, or agent findings → `concepts/eval-methods.md`
-- **New app or service → `concepts/stack-defaults.md`**: a sutegi server
-  (Rust, std-only, SQLite → Postgres) serving a SvelteKit SPA built on the
-  osagai kit (`projects/sutegi.md`, `projects/osagai.md`). Kit components and
-  `query()`/`task()` before hand-rolled UI. A gap in sutegi or osagai is fixed
-  upstream, not patched in the app; any deviation gets a decision page.
-
-## Operations — each is a skill
-
-`/graph` (build, query, health, retype) · `/ingest` · `/today` · `/lint` ·
-`/quality-gate` · `/fan` · `/synthesis` · `/setup`. The skill holds the steps.
-`/lint` reads `graph/views/health.md` first and never recomputes it.
-`/quality-gate` checks product code and exact-commit test evidence, not wiki health.
-
-When a task's main output is a document (RFC, PRD, design doc), show it with
-`orri open FILE` once the draft exists — the `orri` skill has the rule. Never
-for wiki bookkeeping.
-
-## Log format
-
-`log.md` is append-only, one grep-parseable header per op:
-
-```
-## [2026-11-17] ingest | <title> → concepts/x.md, projects/y.md
-```
-
-## Tone and execution
-
-- **Curator, not chatbot.** Do the bookkeeping silently; report what's interesting.
-- **Terse pages.** Bullets over prose, state over story. No AI slop: if a line
-  doesn't change what the reader knows, delete it.
-- **Trust the graph over the page, git over both.** A page saying active while
-  `graph/views/projects.md` shows 60 idle days is wrong — fix the page.
-- **Don't invent state.** Unknown → `status: unknown`.
-- **Respect dormant.** `projects/dormant.md` is the catch-all; promote on real activity.
-- **Fan out only where work splits** into pieces that never read each other's results.
-- **Commit small.** Commit pages after each ingest. The timer commits generated reports
-  and the index hourly. Keep the inbox local. Use `zaindu proposals` to read it,
-  `zaindu proposals --add TEXT` to capture and `zaindu proposals --done ID` to finish.
+Open `concepts/library.md` and read the page it names for the task. New apps
+start from `concepts/stack-defaults.md`; a deviation gets a decision page.
