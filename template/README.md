@@ -1,7 +1,7 @@
 # thinking-os
 
-A personal knowledge graph kept by an LLM. You read, curate and ask; the LLM
-files, links and rebuilds.
+A personal knowledge graph kept by an LLM. You decide when to rebuild. The LLM
+files and links notes using the existing snapshot.
 
 - **Pages are nodes** — `projects/`, `tasks/`, `attempts/`, `tests/`,
   `concepts/`, `decisions/`, `people/`, `sources/`, `briefings/`. Markdown with
@@ -10,13 +10,15 @@ files, links and rebuilds.
   `graph/ontology.yaml`. Git repos, bounded commit/path history and GitHub PRs/assigned Issues
   join the graph automatically.
 - **Views are generated** — `index.md`, `graph/views/{work,projects,health}.md`.
-  Never edit them; edit a page and run `sare build pages`.
+  Edit the source pages. Generated views change on the next requested build.
 
 Use `sare edge list PAGE` to inspect authored relationships. Add or remove one
 with `sare edge add PAGE REL TARGET` or `sare edge remove PAGE REL TARGET`.
-Commit `graph/claims.sqlite3` alongside your page changes. Run `sare build pages`
-to update the private `graph/graph.sqlite3` and regenerate reports. Use
-`sare build local` when changing task, attempt or test references.
+Commit `graph/claims.sqlite3` alongside your page changes. Verify edits with
+`sare edge list PAGE`. Rebuilds require an explicit owner request. Choose
+`sare build pages` for pages, `sare build local` to include Git history or
+`sare build` to include remote sources. In `os.yaml`, `build_policy: confirm`
+asks before each run. A declined request leaves the previous snapshot in place.
 
 ## Daily use (in Claude Code, from this directory)
 
@@ -24,7 +26,7 @@ to update the private `graph/graph.sqlite3` and regenerate reports. Use
 |---|---|
 | `/today` | ranked briefing from your PRs, projects and git |
 | `/ingest <url\|paste\|file>` | file new material onto the right pages |
-| `/graph` | rebuild, query (`sare hop <node>`), health |
+| `/graph` | query the current snapshot and read its health report |
 | `/lint` | contradictions and drift the graph can't see |
 | `/quality-gate` | risk-led code review, tests, and exact-commit evidence |
 | `/synthesis` | compact the log and project pages |
@@ -41,8 +43,8 @@ Look at the graph: `ikusi` (opens `http://127.0.0.1:4747`).
 
 For coding work, copy the underscore examples in `tasks/`, `attempts/`, and
 `tests/`. Tasks name implementing commit SHAs; attempts preserve rejected
-approaches and why; test pages record exact commands and exit codes. Run
-`sare build local` to rebuild pages plus git history without network access.
+approaches and why; test pages record exact commands and exit codes.
+The next requested local build indexes these records offline.
 No diffs or agent transcripts are indexed.
 
 Every 15 minutes zaindu records PR and issue transitions in

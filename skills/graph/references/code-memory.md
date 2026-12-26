@@ -25,7 +25,7 @@ and its committer timestamp normalized to UTC in `updated`. A changed-path node 
 `path:<repo-id>:<repo-relative-path>` and the latest selected commit timestamp.
 Paths may no longer exist at HEAD: they are temporal facts, not a file index.
 
-The extractor reads `git show` metadata and `git diff-tree --name-only`. It does
+The extractor batches commit metadata and changed names using `git log --name-only`. It does
 not read file contents or diffs. Merge commits enter only when explicitly named.
 
 ## Task — what was intended
@@ -169,6 +169,8 @@ Use `sare verify TASK --relation EXEMPLIFIES --target CONCEPT` for an earned
 example. These reads cannot approve an external action.
 
 ## Build and query
+
+Only rebuild when the owner explicitly requests it. Queries use the last published snapshot.
 
 ```bash
 sare build local                 # pages + bounded git history; no GitHub/network
