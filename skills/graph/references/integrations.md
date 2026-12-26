@@ -33,8 +33,8 @@ place aliases belong.
   the graph keeps the last fused state, so views go stale rather than empty.
   `gh auth login`.
 - **`gh` is slow** — the GitHub pass dominates a full rebuild, one `gh pr list`
-  per repo. `sare build pages` skips the network entirely and is the right
-  command after editing frontmatter.
+  per repo. `sare build pages` skips the network for an owner-requested
+  page refresh.
 - **A merged or closed PR** disappears from `gh pr list --state open`. zaindu's
   the SQLite `watch` snapshot keeps its title and state; without it the node would
   decay into a blank `not-open` placeholder.

@@ -82,8 +82,30 @@ symlink; a failed download or checksum leaves the active release unchanged.
 Existing page bodies are preserved. Legacy relationship fields move into SQLite. New template pages are added, while
 changes to `CLAUDE.md` and `graph/ontology.yaml` are reported for manual review.
 
-Then, from the wiki directory in Claude Code: `/today`, `/ingest <url>`,
-`/graph`, `ikusi`.
+## Manual graph builds
+
+Installation and upgrades leave graph publication to the owner. The watcher
+can still poll, and agents use the published snapshot. Edits stay in the
+pages and claims database until you request a build. On a new wiki, request
+`sare build pages` for the first local view. Choose `sare build local` to add
+Git history or `sare build` to include remote sources.
+
+Set the top-level `build_policy` in the wiki’s `os.yaml`. The policy also covers
+source extraction and the full build behind `sare today --refresh`.
+
+| Policy | Behavior |
+|---|---|
+| `confirm` | New installs ask for each run. macOS shows a dialog that expires after 60 seconds. Other systems require an interactive terminal. |
+| `disabled` | Refuse builds and extraction. Queries and offline briefings stay available. |
+| `allow` | Preserve direct CLI use for existing wikis that omit the setting. |
+
+A command wrapper can set `SARE_REQUIRE_CONFIRMATION=1` to ask on every wiki,
+including older checkouts without a policy. `disabled` still blocks the run.
+
+Only one build or extraction per wiki can run or await approval at a time.
+Concurrent requests exit immediately. macOS runs accepted work at background
+priority. Git history is read in batches of up to 64 commits per repository.
+The recent history limit and explicit task and test references still apply.
 
 ## The engineering library
 

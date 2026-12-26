@@ -32,24 +32,28 @@ and GitHub issue snapshots directly to the graph database. See
 [watcher storage](references/zaindu.md).
 
 Never put relationships in YAML. Leave ordinary `[[links]]` in prose.
-Use `sare migrate` once on a legacy wiki, then `sare build pages`.
+Use `sare migrate` once on a legacy wiki. Leave publication for the next requested build.
 GitHub Issues and optional Linear are independent. See
 [integrations](references/integrations.md).
 
 ## Commands
 
-**`/graph` or `/graph build`** — the full rebuild:
+**`/graph`** uses the last published snapshot. Report missing or stale data.
+Editing pages, recording evidence and invoking other skills do not authorize a
+rebuild. Only run a build or extract sources on an explicit request for that
+run. Respect the owner’s approval prompt and stop on denial or contention.
+Never change the policy to retry.
 
-```bash
-sare build
-```
+**`/graph build`** requests a full refresh including remote sources. Use the
+narrowest requested scope.
 
-Then report: node/edge counts, what the gate rejected, and what changed in
-`git diff --stat`. The GitHub pass is most of the time.
+| Owner request | Command |
+|---|---|
+| Republish edited pages and claims | `sare build pages` |
+| Include local Git history and code memory | `sare build local` |
+| Include remote sources | `sare build` |
 
-`sare build pages` skips the network — use it after editing pages or claims.
-`sare build local` rebuilds pages plus bounded git history without GitHub — use
-it after naming a task commit or recording a test result.
+After a requested run, report node and edge counts, rejections and changed views.
 
 **`/graph q <node>`** uses the published snapshot. Choose one starting read.
 
@@ -88,7 +92,7 @@ It only converts what a stated rule types with confidence. `project -> project`
 and `decision -> decision` need judgment: read both pages and choose between
 `DEPENDS_ON`, `PART_OF`, `AFFECTS` and `SUPERSEDES` yourself. Add a precise relationship only when the evidence supports it.
 
-**`/graph add <src> <REL> <dst>`** uses `sare edge add` followed by a rebuild.
+**`/graph add <src> <REL> <dst>`** uses `sare edge add` and verifies the stored relationship.
 
 **`/graph look`** opens `ikusi` or `ikusi open <node>`. See
 [the viewer guide](references/ikusi.md).
@@ -100,13 +104,14 @@ sare edge list my-app
 sare edge add my-app DEPENDS_ON my-lib
 sare edge add my-app DEPLOYS_TO svc:app.example.com
 sare edge remove my-app DEPENDS_ON my-lib
-sare build pages
+sare edge list my-app
 ```
 
 Pass a relative path such as `tests/check.md` when names overlap. For task
 and test references, see [code memory](references/code-memory.md). To change
-a single-valued reference, remove the old value first. Inspect the result with
-`sare hop` and check `graph/views/health.md` before committing the claims file.
+a single-valued reference, remove the old value first. Verify the claim with
+`sare edge list` before committing. Published views reflect the change after
+the next requested build.
 
 - **A precise verb or nothing.** The ontology has no `RELATED_TO` and will not get one.
 - **Direction is part of the meaning.** A decision `DECIDES` a project; the project does not link back. Traversal goes both ways already (`sare why`).

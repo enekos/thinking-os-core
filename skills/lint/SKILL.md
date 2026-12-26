@@ -12,11 +12,8 @@ without asking**.
 
 ## 1. Read what the graph already computed
 
-```bash
-sare build pages
-```
-
-Then read `graph/views/health.md`: retyping debt, broken `[[link]]` targets,
+Use the last published snapshot. Report missing or stale views and continue
+with the independent checks below. Read `graph/views/health.md`: retyping debt, broken `[[link]]` targets,
 orphans, stale actives, projects with no reachable repo, decisions with no
 source, gate rejections. **Report these; do not re-derive any of them by hand.**
 
@@ -57,7 +54,7 @@ Reply "go" to apply 1–2. 3 is your call.
 
 ## Apply
 
-On assent, apply, `sare build pages`, commit, and log:
+On assent, apply the edits, verify changed claims with `sare edge list`, commit and log.
 
 ```
 ## [YYYY-MM-DD] lint | <N> issues found, <M> fixed; <list>

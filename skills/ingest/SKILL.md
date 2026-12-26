@@ -1,6 +1,6 @@
 ---
 name: ingest
-description: Ingest a new source (URL, paste, transcript, idea, screenshot) into the thinking-os — save the raw material, file takeaways onto relevant project/concept/decision pages with typed edges, rebuild the index and log it. Triggers on "/ingest", "file this", "process this".
+description: Ingest a new source (URL, paste, transcript, idea, screenshot) into the thinking-os — save the raw material, file takeaways onto relevant project/concept/decision pages with typed edges, verify the claims and log it. Triggers on "/ingest", "file this", "process this".
 ---
 
 # /ingest
@@ -52,14 +52,10 @@ Give each page a one-line `summary:`. Record relationships separately with
 `sare edge add PAGE EVIDENCED_BY SOURCE-SLUG`. Check `graph/ontology.yaml`
 when unsure and leave uncertain connections as `[[links]]` in the body.
 
-### 5. Rebuild
+### 5. Verify the claims
 
-```bash
-sare build pages
-```
-
-`index.md` is generated from the summaries. **Never hand-edit it.** Check
-`graph/views/health.md` for anything the gate rejected from your edits.
+Use `sare edge list PAGE` to check the relationships. Leave the generated
+index and reports for the next owner-requested build.
 
 ### 6. Log, commit, confirm
 

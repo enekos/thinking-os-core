@@ -15,12 +15,12 @@ Treat this as bookkeeping, not chat. Terse, decisive.
 ### 1. Collect once
 
 ```bash
-sare today --refresh   # rebuild, then collect bounded JSON; build logs go to stderr
+sare today
 ```
 
-Use `sare today` to reuse existing views offline when the user asks for a quick
-briefing or cached data is sufficient. Inspect `source_freshness` either way;
-report missing, stale or failed sources, never present cached data as current.
+Only use `sare today --refresh` if the owner explicitly requests a graph rebuild.
+Check `source_freshness` and report missing, stale or failed sources.
+Make the age of cached data clear.
 The collector returns work/projects/health excerpts, active project metadata,
 deduplicated live git probes, up to 100 open items from the latest 30 SQLite
 inbox dates, the last five log entries and the latest briefing. Each proposal

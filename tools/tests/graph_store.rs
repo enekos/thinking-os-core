@@ -352,3 +352,201 @@ fn context_finds_body_only_terms_and_retains_directed_evidence_within_budget() {
         .unwrap();
     assert!(!bad.status.success());
 }
+
+#[test]
+fn build_policy_stops_refreshes_before_any_extraction() {
+    let wiki = Wiki::new("manual");
+    let paths = &wiki.0;
+    fs::write(paths.config(), "build_policy: disabled\n").unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_sare"))
+            .args(args)
+            .arg("--root")
+            .arg(&paths.root)
+            .env("PATH", &paths.root)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["build", "pages"][..],
+        &["build", "local"],
+        &["build"],
+        &["extract", "git"],
+        &["extract", "local"],
+        &["extract", "all"],
+        &["extract"],
+        &["today", "--refresh"],
+    ] {
+        let out = run(args);
+        assert!(!out.status.success(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("disabled"),
+            "{args:?} {out:?}"
+        );
+        assert!(!paths.root.join(kg::store::DATABASE).exists());
+    }
+    assert!(run(&["today"]).status.success());
+    fs::write(paths.config(), "build_policy: typo\n").unwrap();
+    assert!(!run(&["build", "pages"]).status.success());
+    assert!(!paths.root.join(kg::store::DATABASE).exists());
+    fs::write(paths.config(), "me: {}\n").unwrap();
+    for args in [
+        &["build", "locla"],
+        &["build", "--invalid"],
+        &["build", "--help"],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.success(), args[1] == "--help");
+        assert!(!paths.root.join(kg::store::DATABASE).exists());
+    }
+}
+
+#[test]
+fn a_busy_wiki_rejects_another_build_and_releases_on_exit() {
+    let wiki = Wiki::new("build-lock");
+    let lock = fs::File::create(wiki.0.graph().join("graph.sqlite3.lock")).unwrap();
+    lock.try_lock().unwrap();
+    for args in [
+        ["build", "pages"],
+        ["extract", "pages"],
+        ["today", "--refresh"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_sare"))
+            .args(args)
+            .arg("--root")
+            .arg(&wiki.0.root)
+            .env("PATH", &wiki.0.root)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("already running"),
+            "{out:?}"
+        );
+        assert!(!wiki.0.root.join(kg::store::DATABASE).exists());
+    }
+    drop(lock);
+    wiki.run(&["build", "pages"]);
+    wiki.run(&["build", "pages"]);
+}
+
+#[test]
+fn git_history_uses_bounded_batches_and_preserves_unusual_paths() {
+    let wiki = Wiki::new("batch-history");
+    let repo = wiki.0.root.join("repo");
+    fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&repo)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=t@example.org",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    let name = "\nline\nbreak\tname";
+    fs::write(repo.join(name), "first").unwrap();
+    git(&["add", "--", name]);
+    git(&["commit", "-qm", "root"]);
+    git(&[
+        "commit",
+        "-q",
+        "--allow-empty",
+        "--allow-empty-message",
+        "-m",
+        "",
+    ]);
+    for i in 0..10 {
+        fs::write(repo.join("a"), i.to_string()).unwrap();
+        git(&["add", "--", "a"]);
+        git(&["commit", "-qm", "next"]);
+    }
+    fs::write(
+        wiki.0.root.join("projects/app.md"),
+        format!(
+            "---\ntitle: App\nstatus: active\npath: {}\n---\n",
+            repo.display()
+        ),
+    )
+    .unwrap();
+    let trace = wiki.0.root.join("git.trace");
+    let out = Command::new(env!("CARGO_BIN_EXE_sare"))
+        .args(["extract", "git", "--root"])
+        .arg(&wiki.0.root)
+        .env("GIT_TRACE", &trace)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let raw = kg::load_raw(&wiki.0, "git").unwrap();
+    assert_eq!(raw.nodes.iter().filter(|n| n.kind == "commit").count(), 12);
+    assert_eq!(raw.edges.iter().filter(|e| e.rel == "TOUCHES").count(), 11);
+    assert!(
+        raw.nodes
+            .iter()
+            .any(|n| n.kind == "path" && n.title == name)
+    );
+    let calls = fs::read_to_string(trace)
+        .unwrap()
+        .lines()
+        .filter(|s| s.contains("built-in: git "))
+        .count();
+    assert!(
+        (1..=8).contains(&calls),
+        "12 commits took {calls} Git commands"
+    );
+
+    // Only the two valid claims should survive. Missing IDs must not shift
+    // batch positions or give a merge the paths from the following commit.
+    let first = git(&["rev-list", "--max-parents=0", "HEAD"]);
+    git(&["checkout", "-qb", "side", "HEAD~2"]);
+    fs::write(repo.join("side"), "other").unwrap();
+    git(&["add", "--", "side"]);
+    git(&["commit", "-qm", "side"]);
+    git(&["checkout", "-q", "main"]);
+    git(&["merge", "-q", "--no-ff", "-m", "merge", "side"]);
+    let merge = git(&["rev-parse", "HEAD"]);
+    fs::write(
+        wiki.0.root.join("projects/app.md"),
+        format!(
+            "---\ntitle: App\npath: {}\nhistory: 0\n---\n",
+            repo.display()
+        ),
+    )
+    .unwrap();
+    let missing = "f".repeat(40);
+    fs::write(
+        wiki.0.root.join("tasks/repair.md"),
+        format!(
+            "---\ntitle: Repair\nproject: app\ncommits: ['{merge}', '{missing}', '{}']\n---\n",
+            &first[..10]
+        ),
+    )
+    .unwrap();
+    wiki.run(&["migrate"]);
+    let report = wiki.run(&["extract", "git"]);
+    assert!(
+        report.contains(&format!("cannot resolve commit {missing}")),
+        "{report}"
+    );
+    let raw = kg::load_raw(&wiki.0, "git").unwrap();
+    assert_eq!(raw.nodes.iter().filter(|n| n.kind == "commit").count(), 2);
+    for id in [&first, &merge] {
+        assert!(
+            raw.edges
+                .iter()
+                .any(|e| e.rel == "IMPLEMENTS" && e.src.ends_with(id))
+        );
+    }
+    let touched: Vec<_> = raw.edges.iter().filter(|e| e.rel == "TOUCHES").collect();
+    assert_eq!(touched.len(), 1);
+    assert!(touched[0].src.ends_with(&first));
+}
